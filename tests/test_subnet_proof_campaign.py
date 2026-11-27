@@ -2,6 +2,7 @@ import json
 import runpy
 import tempfile
 import unittest
+from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -120,6 +121,64 @@ class SubnetProofCampaignTest(unittest.TestCase):
             self.assertEqual((result["round"], result["release_ms"], result["ready_last_ms"]), (1, 18000, 500))
             self.assertEqual(result["bytes_over_one_copy_per_delivery"], 2)
             self.assertTrue((path / "receivers-round1.csv").exists())
+
+    def test_k_proofs_per_subnet_counts_own_proof_and_whole_population(self):
+        # Subnet 0: producers 0 (position 0, at 5000) and 1 (position 1, at 5600).
+        # Subnet 1: producers 2 (position 0) and 3 (position 1, at 5600).
+        exp = {"subnet_count": 2, "geo_seed": 42, "aggregate_proof_bytes": 100}
+        nodes = [{"node_id": node, "seed_addrs": []} for node in range(5)]
+        proofs = [{"subnet": s, "producer": p} for s, p in [(0, 0), (1, 2), (0, 1), (1, 3)]]
+        self.assertEqual(CAMPAIGN["positions"](proofs), [0, 0, 1, 1])
+        release = {0: (0, 0, 5000), 1: (0, 1, 5600), 2: (1, 2, 5000), 3: (1, 3, 5600)}
+        got = {  # node -> [(subnet, producer, ms)] besides its own
+            0: [(1, 2, 5100), (0, 1, 5700), (1, 3, 5800)],
+            1: [(0, 0, 5200), (1, 2, 5300), (1, 3, 5900)],
+            2: [(0, 0, 5400), (0, 1, 6000), (1, 3, 6100)],
+            3: [(0, 0, 5500), (1, 2, 5600), (0, 1, 6500)],
+            4: [(0, 0, 5200), (1, 2, 5250)],  # never gets a second proof
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            CAMPAIGN["json_write"](path / "network.json", {"experiment": exp, "edges": [], "nodes": nodes})
+            CAMPAIGN["json_write"](path / "proof-settings.json", {"mode": "gossipsub", "producers": proofs})
+            for node in range(5):
+                rows = []
+                if node in release:
+                    s, p, ms = release[node]
+                    rows += [dict(event="proof_release", node_id=node, subnet=s, producer=p, ms=ms),
+                             dict(event="proof_complete", node_id=node, subnet=s, producer=p, ms=ms)]
+                rows += [dict(event="proof_complete", node_id=node, subnet=s, producer=p, ms=ms) for s, p, ms in got[node]]
+                rows.append(dict(event="proof_traffic", node_id=node, bytes=1, peers=1, pending_fetches=0))
+                host = path / "shadow.data" / "hosts" / f"node-{node}"
+                host.mkdir(parents=True)
+                (host / "leansim.1.stdout").write_text("\n".join(map(json.dumps, rows)))
+            held = CAMPAIGN["summarize"](path)["held_k"]
+        # k=1: per host the latest subnet's first proof: 100, 300, 400, 600, 250 ms after 5000.
+        self.assertEqual(held[1]["hosts"], 5)
+        self.assertEqual((held[1]["p50_ms"], held[1]["p95_ms"], held[1]["last_ms"]), (300, 600, 600))
+        self.assertEqual(held[1]["p95_from_kth_release_ms"], 600)
+        # k=2: 800, 900, 1100, 1500, never. Four of five hosts is below 95 %.
+        self.assertEqual(held[2]["hosts"], 4)
+        self.assertEqual(held[2]["release_offset_ms"], 600)
+        self.assertEqual((held[2]["p50_ms"], held[2]["p95_ms"], held[2]["last_ms"]), (1100, None, 1500))
+        self.assertIsNone(held[2]["p95_from_kth_release_ms"])
+
+    def test_aggregator_delay_is_written_and_bounded_by_the_slot(self):
+        parser = CAMPAIGN["build_parser"]()
+        args = parser.parse_args(["out", "--copies", "4", "--aggregator-delay-ms", "600"])
+        self.assertEqual(CAMPAIGN["latest_offset"](args), 1800)
+        args = SimpleNamespace(nodes=16, subnets=4, seconds=40, proof_bytes=200_000, dials=3,
+                               idontwant_bytes=1000, release_ms=10200, stagger_ms=0, aggregator_delay_ms=600,
+                               commitment_lead_ms=500, chunks=64, rounds=2, slot_ms=12000)
+        case = CAMPAIGN["make_case"](args, 42, 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            CAMPAIGN["generate"](Path(tmp) / "a", "waggle", case, args)
+            settings = json.loads((Path(tmp) / "a" / "proof-settings.json").read_text())
+        self.assertEqual(settings["aggregator_delay_ms"], 600)
+        per_subnet = defaultdict(list)
+        for producer, position in zip(settings["producers"], CAMPAIGN["positions"](settings["producers"])):
+            per_subnet[producer["subnet"]].append(position)
+        self.assertEqual(dict(per_subnet), {s: [0, 1, 2, 3] for s in range(4)})
 
     def test_proofs_are_cut_into_16_chunks_by_default(self):
         args = CAMPAIGN["build_parser"]().parse_args(["out"])

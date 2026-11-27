@@ -134,7 +134,8 @@ def generate(path, mode, case, args):
                 "commitment_lead_ms": args.commitment_lead_ms, "chunks": args.chunks, "producers": producers,
                 # SEACAST's fast class (card 17, and striping at 1 Gbit/s): the supernodes.
                 "fast_hosts": sorted(n["node_id"] for n in nodes if n.get("uplink_mbps", 0) >= 500),
-                "rounds": args.rounds, "slot_ms": args.slot_ms}
+                "rounds": args.rounds, "slot_ms": args.slot_ms,
+                "aggregator_delay_ms": getattr(args, "aggregator_delay_ms", 0)}
     json_write(path / "proof-settings.json", settings)
     json_write(path / "network.json", {"nodes": nodes, "edges": edges, "experiment": exp})
     # Physical latency graph, separate from the libp2p overlay.
@@ -167,6 +168,45 @@ def run_shadow(path, image, parallelism, native_binary=None):
 
 def percentile(values, pct):
     return sorted(values)[math.ceil(len(values) * pct) - 1] if values else None
+
+
+def population_percentile(values, population, pct):
+    """Percentile over the whole population, hosts that never got there counted as
+    infinitely late: None when fewer than `pct` of the hosts got there."""
+    rank = math.ceil(population * pct)
+    values = sorted(values)
+    return values[rank - 1] if rank <= len(values) else None
+
+
+def positions(producers):
+    """Each producer's position within its subnet, in roster order (src/node/subnet_proof_run.rs)."""
+    seen, out = defaultdict(int), []
+    for p in producers:
+        out.append(seen[p["subnet"]])
+        seen[p["subnet"]] += 1
+    return out
+
+
+def held_k(nodes, subnets, completion, release, producers):
+    """For k = 1..copies: when each host holds k distinct proofs of every subnet, its own
+    counted, from the round's first release and from the first release at position k - 1."""
+    times = defaultdict(lambda: defaultdict(list))
+    for (node, subnet, _), ms in completion.items():
+        times[node][subnet].append(ms)
+    position = dict(zip(((p["subnet"], p["producer"]) for p in producers), positions(producers)))
+    copies = max(position.values()) + 1
+    origin = min(release.values())
+    out = {}
+    for k in range(1, copies + 1):
+        kth_release = min(ms for key, ms in release.items() if position[key] == k - 1)
+        at = [max(sorted(times[node][s])[k - 1] for s in subnets) - origin for node in nodes
+              if all(len(times[node][s]) >= k for s in subnets)]
+        p95 = population_percentile(at, len(nodes), .95)
+        out[k] = {"hosts": len(at), "release_offset_ms": kth_release - origin,
+                  "p50_ms": population_percentile(at, len(nodes), .50), "p95_ms": p95,
+                  "p95_from_kth_release_ms": None if p95 is None else p95 - (kth_release - origin),
+                  "last_ms": max(at, default=None)}
+    return out
 
 
 def read_events(path, rounds):
@@ -245,6 +285,7 @@ def summarize_round(path, settings, round_, events):
             "ready_p50_ms": percentile(ready.values(), .50), "ready_p95_ms": percentile(ready.values(), .95),
             "ready_p99_ms": percentile(ready.values(), .99), "ready_last_ms": max(ready.values(), default=None),
             "proof_p95_ms": percentile(deliveries, .95),
+            "held_k": held_k(nodes, subnets, completion, release, settings["producers"]),
             "ready_by_ms": {ms: sum(at <= ms for at in ready.values()) for ms in DEADLINES},
             "quic_stream_bytes": sent, "mean_sent_bytes": sent / len(nodes),
             "bytes_over_one_copy_per_delivery": sent / (len(proofs) * (len(nodes) - 1) * exp["aggregate_proof_bytes"]),
@@ -271,6 +312,8 @@ def build_parser():
     parser.add_argument("--chunks", type=int, default=16)
     parser.add_argument("--release-ms", type=int, default=5000)
     parser.add_argument("--stagger-ms", type=int, default=0)
+    parser.add_argument("--aggregator-delay-ms", type=int, default=0,
+                        help="Staggered aggregators (pq spec): position p in a subnet's roster releases p * this later")
     parser.add_argument("--commitment-lead-ms", type=int, default=500,
                         help="Start of the traffic count before the release; no arm sends a commitment ahead")
     parser.add_argument("--rounds", type=int, default=1,
@@ -286,6 +329,11 @@ def build_parser():
     return parser
 
 
+def latest_offset(args):
+    """Latest release within a round: the last aggregator's delay plus the random jitter."""
+    return (max(args.copies) - 1) * args.aggregator_delay_ms + args.stagger_ms
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -295,9 +343,10 @@ def main():
         parser.error("invalid synthetic network parameters")
     if not (1 <= min(args.copies) and 1 <= args.chunks <= 256 and args.chunks & (args.chunks - 1) == 0
             and 1 <= args.proof_bytes <= 2 * 1024 * 1024 - 1024 and 0 <= args.stagger_ms
-            and 1 <= args.rounds and (args.rounds == 1 or args.slot_ms > args.stagger_ms + args.commitment_lead_ms)
+            and 0 <= args.aggregator_delay_ms
+            and 1 <= args.rounds and (args.rounds == 1 or args.slot_ms > latest_offset(args) + args.commitment_lead_ms)
             and 0 <= args.commitment_lead_ms < args.release_ms
-            and args.release_ms + (args.rounds - 1) * args.slot_ms < args.seconds * 1000 - args.stagger_ms):
+            and args.release_ms + (args.rounds - 1) * args.slot_ms < args.seconds * 1000 - latest_offset(args)):
         parser.error("invalid proof or timing parameters")
     if args.native_binary:
         args.native_binary = args.native_binary.resolve()

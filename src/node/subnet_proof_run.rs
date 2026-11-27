@@ -58,6 +58,11 @@ pub struct Settings {
     rounds: u32,
     #[serde(default)]
     slot_ms: u64,
+    /// Staggered aggregators (consensus-specs `pq`, `get_aggregate_due_ms`): the
+    /// producer at position `p` of its subnet, in roster order, releases
+    /// `p * aggregator_delay_ms` after the round's release. 0 releases them together.
+    #[serde(default)]
+    aggregator_delay_ms: u64,
 }
 
 /// Subnet numbers of round `r` start at `r * ROUND_SUBNETS`.
@@ -70,6 +75,25 @@ fn one_round() -> u32 {
 impl Settings {
     fn round_start(&self, round: u32) -> u64 {
         self.release_ms + u64::from(round) * self.slot_ms
+    }
+
+    /// Position of each producer within its subnet, in roster order.
+    fn positions(&self) -> Vec<u64> {
+        let mut seen: BTreeMap<u32, u64> = BTreeMap::new();
+        self.producers
+            .iter()
+            .map(|p| {
+                let next = seen.entry(p.subnet).or_default();
+                *next += 1;
+                *next - 1
+            })
+            .collect()
+    }
+
+    /// The latest release offset within a round: the last aggregator's delay plus jitter.
+    fn latest_offset(&self) -> u64 {
+        self.positions().into_iter().max().unwrap_or(0) * self.aggregator_delay_ms
+            + self.stagger_ms
     }
 
     /// Every proof of every round, with its round.
@@ -98,6 +122,12 @@ impl Settings {
 }
 
 fn release_schedule(settings: &Settings, node_id: u32) -> BTreeSet<(u64, ProofKey)> {
+    let position: BTreeMap<ProofKey, u64> = settings
+        .producers
+        .iter()
+        .copied()
+        .zip(settings.positions())
+        .collect();
     settings
         .roster()
         .into_iter()
@@ -106,7 +136,12 @@ fn release_schedule(settings: &Settings, node_id: u32) -> BTreeSet<(u64, ProofKe
             let stagger = (u64::from(key.producer).wrapping_mul(2654435761)
                 ^ u64::from(key.subnet % ROUND_SUBNETS))
                 % (settings.stagger_ms + 1);
-            (settings.round_start(round) + stagger, key)
+            let own = ProofKey {
+                subnet: key.subnet % ROUND_SUBNETS,
+                producer: key.producer,
+            };
+            let delay = position[&own] * settings.aggregator_delay_ms;
+            (settings.round_start(round) + delay + stagger, key)
         })
         .collect()
 }
@@ -405,14 +440,14 @@ pub fn run(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
     ensure!(
         settings.rounds >= 1
             && (settings.rounds == 1
-                || settings.slot_ms > settings.stagger_ms + settings.commitment_lead_ms)
+                || settings.slot_ms > settings.latest_offset() + settings.commitment_lead_ms)
             && settings.producers.iter().all(|p| p.subnet < ROUND_SUBNETS),
         "invalid proof rounds"
     );
     ensure!(
         settings
             .round_start(settings.rounds - 1)
-            .saturating_add(settings.stagger_ms)
+            .saturating_add(settings.latest_offset())
             < experiment.run_timeout_secs.saturating_mul(1000),
         "proof release exceeds run duration"
     );
@@ -688,6 +723,7 @@ mod tests {
                 fast_hosts: Vec::new(),
                 rounds: 1,
                 slot_ms: 0,
+                aggregator_delay_ms: 0,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -726,6 +762,39 @@ mod tests {
             "chunks": 64, "producers": [key]}))
         .unwrap();
         assert_eq!(old.roster(), vec![(0, key)]);
+    }
+
+    #[test]
+    fn aggregators_release_in_roster_order_one_delay_apart() {
+        let key = |subnet, producer| ProofKey { subnet, producer };
+        // Roster order is position order per subnet: 7 then 9 then 3 on subnet 0.
+        let producers = vec![key(0, 7), key(1, 8), key(0, 9), key(1, 4), key(0, 3)];
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "mode": "announce_pull", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 64, "producers": producers, "rounds": 2, "slot_ms": 12000,
+            "aggregator_delay_ms": 600}))
+        .unwrap();
+        assert_eq!(settings.positions(), vec![0, 0, 1, 1, 2]);
+        assert_eq!(settings.latest_offset(), 1200);
+        let at = |node| {
+            release_schedule(&settings, node)
+                .into_iter()
+                .map(|(ms, _)| ms)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(7), vec![10200, 22200]);
+        assert_eq!(at(8), vec![10200, 22200]);
+        assert_eq!(at(9), vec![10800, 22800]);
+        assert_eq!(at(4), vec![10800, 22800]);
+        assert_eq!(at(3), vec![11400, 23400]);
+        // The traffic count still starts before the first aggregator of each round.
+        assert_eq!(settings.marks(), vec![9700, 21700]);
+        // Settings written before the delay existed release every aggregator together.
+        let old: Settings = serde_json::from_value(serde_json::json!({
+            "mode": "announce_pull", "release_ms": 6000, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 64, "producers": [key(0, 7), key(0, 9)], "rounds": 2, "slot_ms": 12000}))
+        .unwrap();
+        assert_eq!(release_schedule(&old, 9).into_iter().map(|(ms, _)| ms).collect::<Vec<_>>(), vec![6000, 18000]);
     }
 
     #[test]
