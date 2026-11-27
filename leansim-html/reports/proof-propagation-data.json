@@ -1563,5 +1563,623 @@
    "projected": 4271554,
    "parks": 24411051
   }
- ]
+ ],
+ "staggered": {
+  "about": "Section 5: staggered aggregators as in consensus-specs pq (get_aggregate_due_ms). Four producers per committee; position p broadcasts 7.2 + 0.6 p s into the slot (schedule \"stagger\"), or all at 7.2 s (\"together\"). Hosts start at 0, slot 1 at 3 s, slot 2 at 15 s; only slot 2 is given. Times are seconds from position 0's broadcast in slot 2 (22.2 s from host start).",
+  "setup": {
+   "warmup_ms": 3000,
+   "slot_ms": 12000,
+   "position0_release_ms": [
+    10200,
+    22200
+   ],
+   "aggregator_delay_ms": 600,
+   "copies": 4,
+   "seconds": 40,
+   "binary_sha256_prefix": "86f081181fdae41c",
+   "branch": "feature/staggered-proofs"
+  },
+  "columns": {
+   "k": "proofs held per committee",
+   "p50/p95/last": "seconds until a host holds k different proofs of every committee, its own counted; percentiles over all 3,713 hosts",
+   "p95_from_kth": "p95 minus the time of the first broadcast at position k - 1",
+   "mb": "MB written to QUIC streams per host from 0.5 s before position 0's broadcast to the end of the run",
+   "first_from_position0": "share of (host, committee) pairs whose first proof came from position 0",
+   "position0_p95": "seconds until 95% of hosts hold position 0's proof of every committee"
+  },
+  "rows": [
+   {
+    "strategy": "announce_pull",
+    "schedule": "stagger",
+    "seed": 42,
+    "mesh": null,
+    "mb": 13.1164,
+    "k1": {
+     "p50": 1.869,
+     "p95": 2.46,
+     "last": 3.365,
+     "p95_from_kth": 2.46,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.532,
+     "p95": 3.107,
+     "last": 4.334,
+     "p95_from_kth": 2.507,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.304,
+     "p95": 3.774,
+     "last": 5.7,
+     "p95_from_kth": 2.574,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.855,
+     "p95": 4.722,
+     "last": 6.073,
+     "p95_from_kth": 2.922,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.8495,
+    "position0_p95": 3.513
+   },
+   {
+    "strategy": "announce_pull",
+    "schedule": "stagger",
+    "seed": 43,
+    "mesh": null,
+    "mb": 13.1138,
+    "k1": {
+     "p50": 1.835,
+     "p95": 2.462,
+     "last": 3.442,
+     "p95_from_kth": 2.462,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.442,
+     "p95": 3.03,
+     "last": 3.667,
+     "p95_from_kth": 2.43,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.145,
+     "p95": 3.689,
+     "last": 4.894,
+     "p95_from_kth": 2.489,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.839,
+     "p95": 4.587,
+     "last": 5.666,
+     "p95_from_kth": 2.787,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.8424,
+    "position0_p95": 3.117
+   },
+   {
+    "strategy": "announce_pull",
+    "schedule": "together",
+    "seed": 42,
+    "mesh": null,
+    "mb": 13.1163,
+    "k1": {
+     "p50": 1.418,
+     "p95": 2.038,
+     "last": 3.707,
+     "p95_from_kth": 2.038,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 1.832,
+     "p95": 2.474,
+     "last": 5.344,
+     "p95_from_kth": 2.474,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 2.251,
+     "p95": 3.077,
+     "last": 6.315,
+     "p95_from_kth": 3.077,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 2.923,
+     "p95": 4.222,
+     "last": 7.123,
+     "p95_from_kth": 4.222,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.2449,
+    "position0_p95": 3.995
+   },
+   {
+    "strategy": "announce_pull",
+    "schedule": "together",
+    "seed": 43,
+    "mesh": null,
+    "mb": 13.1136,
+    "k1": {
+     "p50": 1.492,
+     "p95": 2.073,
+     "last": 2.642,
+     "p95_from_kth": 2.073,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 1.844,
+     "p95": 2.49,
+     "last": 3.48,
+     "p95_from_kth": 2.49,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 2.252,
+     "p95": 3.076,
+     "last": 4.474,
+     "p95_from_kth": 3.076,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 2.82,
+     "p95": 3.634,
+     "last": 6.904,
+     "p95_from_kth": 3.634,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.3024,
+    "position0_p95": 3.396
+   },
+   {
+    "strategy": "gossipsub",
+    "schedule": "stagger",
+    "seed": 42,
+    "mesh": "3/4/6",
+    "mb": 69.2775,
+    "k1": {
+     "p50": 1.655,
+     "p95": 2.329,
+     "last": 4.723,
+     "p95_from_kth": 2.329,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 3.069,
+     "p95": 4.165,
+     "last": 7.108,
+     "p95_from_kth": 3.565,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 4.193,
+     "p95": 5.761,
+     "last": 8.936,
+     "p95_from_kth": 4.561,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 5.108,
+     "p95": 6.922,
+     "last": 11.305,
+     "p95_from_kth": 5.122,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.9928,
+    "position0_p95": 2.359
+   },
+   {
+    "strategy": "gossipsub",
+    "schedule": "stagger",
+    "seed": 43,
+    "mesh": "3/4/6",
+    "mb": 69.3292,
+    "k1": {
+     "p50": 1.757,
+     "p95": 2.502,
+     "last": 7.373,
+     "p95_from_kth": 2.502,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 3.019,
+     "p95": 4.135,
+     "last": 8.661,
+     "p95_from_kth": 3.535,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 4.171,
+     "p95": 5.685,
+     "last": 10.797,
+     "p95_from_kth": 4.485,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 5.169,
+     "p95": 7.036,
+     "last": 11.543,
+     "p95_from_kth": 5.236,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.9876,
+    "position0_p95": 2.526
+   },
+   {
+    "strategy": "gossipsub",
+    "schedule": "together",
+    "seed": 42,
+    "mesh": "3/4/6",
+    "mb": 70.9024,
+    "k1": {
+     "p50": 1.792,
+     "p95": 3.309,
+     "last": 8.438,
+     "p95_from_kth": 3.309,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.525,
+     "p95": 4.419,
+     "last": 10.172,
+     "p95_from_kth": 4.419,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.151,
+     "p95": 5.318,
+     "last": 10.323,
+     "p95_from_kth": 5.318,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.933,
+     "p95": 6.489,
+     "last": 11.058,
+     "p95_from_kth": 6.489,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.2489,
+    "position0_p95": 5.914
+   },
+   {
+    "strategy": "gossipsub",
+    "schedule": "together",
+    "seed": 43,
+    "mesh": "3/4/6",
+    "mb": 70.7428,
+    "k1": {
+     "p50": 1.766,
+     "p95": 3.222,
+     "last": 8.504,
+     "p95_from_kth": 3.222,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.456,
+     "p95": 4.311,
+     "last": 9.651,
+     "p95_from_kth": 4.311,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.141,
+     "p95": 5.408,
+     "last": 10.599,
+     "p95_from_kth": 5.408,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.938,
+     "p95": 6.463,
+     "last": 11.338,
+     "p95_from_kth": 6.463,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.239,
+    "position0_p95": 5.87
+   },
+   {
+    "strategy": "waggle",
+    "schedule": "stagger",
+    "seed": 42,
+    "mesh": null,
+    "mb": 22.8956,
+    "k1": {
+     "p50": 1.73,
+     "p95": 2.876,
+     "last": 3.44,
+     "p95_from_kth": 2.876,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.769,
+     "p95": 3.222,
+     "last": 3.771,
+     "p95_from_kth": 2.622,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.068,
+     "p95": 3.41,
+     "last": 3.927,
+     "p95_from_kth": 2.21,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.538,
+     "p95": 3.774,
+     "last": 4.066,
+     "p95_from_kth": 1.974,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.9812,
+    "position0_p95": 2.991
+   },
+   {
+    "strategy": "waggle",
+    "schedule": "stagger",
+    "seed": 43,
+    "mesh": null,
+    "mb": 22.8347,
+    "k1": {
+     "p50": 1.712,
+     "p95": 2.856,
+     "last": 3.292,
+     "p95_from_kth": 2.856,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.729,
+     "p95": 3.199,
+     "last": 3.521,
+     "p95_from_kth": 2.599,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.045,
+     "p95": 3.382,
+     "last": 3.681,
+     "p95_from_kth": 2.182,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.452,
+     "p95": 3.68,
+     "last": 3.91,
+     "p95_from_kth": 1.88,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.9807,
+    "position0_p95": 2.967
+   },
+   {
+    "strategy": "waggle",
+    "schedule": "together",
+    "seed": 42,
+    "mesh": null,
+    "mb": 23.7517,
+    "k1": {
+     "p50": 2.44,
+     "p95": 2.871,
+     "last": 3.405,
+     "p95_from_kth": 2.871,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.53,
+     "p95": 2.974,
+     "last": 3.465,
+     "p95_from_kth": 2.974,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 2.622,
+     "p95": 3.086,
+     "last": 3.688,
+     "p95_from_kth": 3.086,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 2.756,
+     "p95": 3.226,
+     "last": 3.817,
+     "p95_from_kth": 3.226,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.2512,
+    "position0_p95": 3.148
+   },
+   {
+    "strategy": "waggle",
+    "schedule": "together",
+    "seed": 43,
+    "mesh": null,
+    "mb": 23.6725,
+    "k1": {
+     "p50": 2.439,
+     "p95": 2.864,
+     "last": 3.279,
+     "p95_from_kth": 2.864,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.528,
+     "p95": 2.961,
+     "last": 3.442,
+     "p95_from_kth": 2.961,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 2.618,
+     "p95": 3.07,
+     "last": 3.587,
+     "p95_from_kth": 3.07,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 2.748,
+     "p95": 3.218,
+     "last": 3.768,
+     "p95_from_kth": 3.218,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.274,
+    "position0_p95": 3.134
+   },
+   {
+    "strategy": "seacast",
+    "schedule": "stagger",
+    "seed": 42,
+    "mesh": null,
+    "mb": 30.1951,
+    "k1": {
+     "p50": 1.849,
+     "p95": 2.406,
+     "last": 3.954,
+     "p95_from_kth": 2.406,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.675,
+     "p95": 3.384,
+     "last": 6.006,
+     "p95_from_kth": 2.784,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.618,
+     "p95": 4.371,
+     "last": 6.894,
+     "p95_from_kth": 3.171,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 4.093,
+     "p95": 4.948,
+     "last": 7.52,
+     "p95_from_kth": 3.148,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.9988,
+    "position0_p95": 2.408
+   },
+   {
+    "strategy": "seacast",
+    "schedule": "stagger",
+    "seed": 43,
+    "mesh": null,
+    "mb": 30.1798,
+    "k1": {
+     "p50": 1.539,
+     "p95": 1.995,
+     "last": 4.064,
+     "p95_from_kth": 1.995,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 2.812,
+     "p95": 3.498,
+     "last": 6.309,
+     "p95_from_kth": 2.898,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.283,
+     "p95": 4.052,
+     "last": 6.744,
+     "p95_from_kth": 2.852,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 4.126,
+     "p95": 4.938,
+     "last": 7.809,
+     "p95_from_kth": 3.138,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.9991,
+    "position0_p95": 1.995
+   },
+   {
+    "strategy": "seacast",
+    "schedule": "together",
+    "seed": 42,
+    "mesh": null,
+    "mb": 35.6994,
+    "k1": {
+     "p50": 2.975,
+     "p95": 3.815,
+     "last": 6.277,
+     "p95_from_kth": 3.815,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 3.106,
+     "p95": 4.002,
+     "last": 6.577,
+     "p95_from_kth": 4.002,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.208,
+     "p95": 4.163,
+     "last": 6.917,
+     "p95_from_kth": 4.163,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.424,
+     "p95": 4.397,
+     "last": 7.345,
+     "p95_from_kth": 4.397,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.2562,
+    "position0_p95": 4.305
+   },
+   {
+    "strategy": "seacast",
+    "schedule": "together",
+    "seed": 43,
+    "mesh": null,
+    "mb": 35.689,
+    "k1": {
+     "p50": 2.925,
+     "p95": 3.861,
+     "last": 5.318,
+     "p95_from_kth": 3.861,
+     "hosts": 3713
+    },
+    "k2": {
+     "p50": 3.05,
+     "p95": 4.011,
+     "last": 5.56,
+     "p95_from_kth": 4.011,
+     "hosts": 3713
+    },
+    "k3": {
+     "p50": 3.262,
+     "p95": 4.18,
+     "last": 5.643,
+     "p95_from_kth": 4.18,
+     "hosts": 3713
+    },
+    "k4": {
+     "p50": 3.411,
+     "p95": 4.396,
+     "last": 6.402,
+     "p95_from_kth": 4.396,
+     "hosts": 3713
+    },
+    "first_from_position0": 0.3176,
+    "position0_p95": 4.303
+   }
+  ]
+ }
 }
