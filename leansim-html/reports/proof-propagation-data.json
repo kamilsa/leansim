@@ -39,7 +39,7 @@
   "announce_pull": "announce and pull, whole proof",
   "gossipsub": "whole proof as one GossipSub message",
   "pieces": "64 pieces on GossipSub; Merkle path and the 2,400-byte root signature in every piece message",
-  "waggle": "64 pieces on Waggle; Merkle path in every piece message, root signature only while the peer may lack it",
+  "waggle": "WOOF (Waggle Proofs): 64 pieces on Waggle; Merkle path in every piece message, root signature only while the peer may lack it",
   "seacast": "SEACAST (cskiraly/seacast-spec v0.12.0, tier 4 setting) on its Waggle binding; 64 data + 64 parity Reed-Solomon chunks, any 64 rebuild the proof; root signature at most once per peer and proof"
  },
  "network": {

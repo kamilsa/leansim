@@ -4,16 +4,20 @@
 Base: the report and data file as merged in 30024b3 (sections 1-8, section 5 staggered).
 Input: waggle-pull-rows.json, written on p2psims by collect-waggle-pull.py from
 ~/dev/leansim-waggle-pull/output-waggle-pull (feature/waggle-announce-pull, c513d26).
-Output: ../proof-propagation-report.html and ../proof-propagation-data.json.
+Output: ../proof-propagation-report.html and ../proof-propagation-data.json, with the
+pieces-on-Waggle strategy named WOOF throughout (woof.py).
 
 Every number in the new prose is computed here, and the claims it makes are asserted.
 Run from anywhere: python3 leansim-html/reports/build/section6.py
 """
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from woof import rename_data, rename_html  # noqa: E402
 REPORTS = HERE.parent
 ROOT = REPORTS.parent.parent
 BASE = "30024b3"
@@ -231,8 +235,9 @@ html = replace_once(
     f"lines('c-wp1', ['1', '2', '3', '4'], {json.dumps(series(1))}, wpopt);\n")
 # Earlier sections refer to the bytes and mesh sections only by anchor, never by number.
 assert "section 6" not in git_show("leansim-html/reports/proof-propagation-report.html")
-(REPORTS / "proof-propagation-report.html").write_text(html)
+(REPORTS / "proof-propagation-report.html").write_text(rename_html(html))
 
+rename_data(data)
 data["announce_pull_waggle"] = {
     "about": "Section 6: announce and pull over request-response and over one Waggle topic, section 5's staggered "
              "schedule. Times are seconds from position 0's broadcast; held_k as in 'staggered'.",
