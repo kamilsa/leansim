@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADOW = runpy.run_path(str(ROOT / "shadow-sim.py"))
-MODES = ("announce_pull", "gossipsub", "eip8411", "waggle", "seacast")
+MODES = ("announce_pull", "gossipsub", "eip8411", "waggle", "seacast", "announce_pull_waggle")
 DEADLINES = (1000, 2000, 4000, 6000, 8000, 12000)
 IMAGE = "leansim-shadow:subnet-proofs"
 # Round r names its proofs subnet + r * ROUND_SUBNETS (src/node/subnet_proof_run.rs).
@@ -253,11 +253,13 @@ def summarize_round(path, settings, round_, events):
     proofs = {(p["subnet"], p["producer"]) for p in settings["producers"]}
     release, completion, traffic = events
     assert all(key in proofs for key in release) and all((s, p) in proofs for _, s, p in completion)
-    seacast = defaultdict(int)
+    seacast, waggle_pull = defaultdict(int), defaultdict(int)
     for event in traffic.values():
         for name, value in (event.get("seacast") or {}).items():
             if isinstance(value, int):
                 seacast[name] += value
+        for name, value in (event.get("waggle_pull") or {}).items():
+            waggle_pull[name] += value
     assert set(traffic) == nodes, f"missing host traffic in {path}"
     assert set(release) == proofs, f"missing producers in {path}"
     assert all((p, s, p) in completion for s, p in proofs), f"missing local proof in {path}"
@@ -292,7 +294,7 @@ def summarize_round(path, settings, round_, events):
             "pending_fetches": sum(t["pending_fetches"] for t in traffic.values()),
             "chunks_signed": sum(t.get("chunks_signed", 0) for t in traffic.values()),
             "chunks_unsigned": sum(t.get("chunks_unsigned", 0) for t in traffic.values()),
-            "seacast": dict(seacast) or None, "directory": str(path)}
+            "seacast": dict(seacast) or None, "waggle_pull": dict(waggle_pull) or None, "directory": str(path)}
 
 
 def build_parser():

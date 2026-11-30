@@ -122,6 +122,30 @@ class SubnetProofCampaignTest(unittest.TestCase):
             self.assertEqual(result["bytes_over_one_copy_per_delivery"], 2)
             self.assertTrue((path / "receivers-round1.csv").exists())
 
+    def test_waggle_pull_counters_are_summed_per_round_and_absent_elsewhere(self):
+        exp = {"subnet_count": 1, "geo_seed": 42, "aggregate_proof_bytes": 100}
+        nodes = [{"node_id": node, "seed_addrs": []} for node in range(2)]
+        for mode, counters in (("announce_pull_waggle", True), ("announce_pull", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)
+                CAMPAIGN["json_write"](path / "network.json", {"experiment": exp, "edges": [], "nodes": nodes})
+                CAMPAIGN["json_write"](path / "proof-settings.json",
+                                       {"mode": mode, "producers": [{"subnet": 0, "producer": 0}]})
+                for node in range(2):
+                    host = path / "shadow.data" / "hosts" / f"node-{node}"
+                    host.mkdir(parents=True)
+                    rows = [dict(event="proof_complete", node_id=node, subnet=0, producer=0, ms=6000 + node)]
+                    if node == 0:
+                        rows.append(dict(event="proof_release", node_id=0, subnet=0, producer=0, ms=6000))
+                    traffic: dict[str, object] = dict(event="proof_traffic", node_id=node, bytes=100, peers=1, pending_fetches=0)
+                    if counters:
+                        traffic["waggle_pull"] = {"fetch_timeouts": node, "duplicate_proofs": 2 * node}
+                    rows.append(traffic)
+                    (host / "leansim.1.stdout").write_text("\n".join(map(json.dumps, rows)))
+                result = CAMPAIGN["summarize"](path)
+                self.assertEqual(result["waggle_pull"],
+                                 {"fetch_timeouts": 1, "duplicate_proofs": 2} if counters else None)
+
     def test_k_proofs_per_subnet_counts_own_proof_and_whole_population(self):
         # Subnet 0: producers 0 (position 0, at 5000) and 1 (position 1, at 5600).
         # Subnet 1: producers 2 (position 0) and 3 (position 1, at 5600).

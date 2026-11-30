@@ -12,6 +12,7 @@ pub mod state;
 pub mod subnet_proof_run;
 pub(crate) mod subnet_proof_seacast;
 pub(crate) mod subnet_proof_waggle;
+pub(crate) mod subnet_proof_waggle_pull;
 pub mod subnet_proofs;
 pub mod sync_io;
 pub mod validator;
