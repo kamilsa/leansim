@@ -2181,5 +2181,279 @@
     "position0_p95": 4.303
    }
   ]
+ },
+ "announce_pull_waggle": {
+  "about": "Section 6: announce and pull over request-response and over one Waggle topic, section 5's staggered schedule. Times are seconds from position 0's broadcast; held_k as in 'staggered'.",
+  "setup": {
+   "branch": "feature/waggle-announce-pull",
+   "commit": "c513d26",
+   "binary_sha256_prefix": "d9655fa594393f51",
+   "fetch_timeout_s": 10,
+   "waggle_send_queue": 1024,
+   "copies": 4,
+   "aggregator_delay_ms": 600,
+   "position0_release_ms": [
+    10200,
+    22200
+   ]
+  },
+  "rows": [
+   {
+    "mode": "announce_pull",
+    "seed": 42,
+    "slot": 1,
+    "mb": 13.1076,
+    "k1": {
+     "p50": 2.604,
+     "p95": 3.606,
+     "last": 5.081
+    },
+    "k2": {
+     "p50": 3.269,
+     "p95": 4.121,
+     "last": 5.579
+    },
+    "k3": {
+     "p50": 3.836,
+     "p95": 4.68,
+     "last": 6.094
+    },
+    "k4": {
+     "p50": 4.592,
+     "p95": 5.485,
+     "last": 7.769
+    },
+    "waggle_pull": null
+   },
+   {
+    "mode": "announce_pull",
+    "seed": 42,
+    "slot": 2,
+    "mb": 13.1164,
+    "k1": {
+     "p50": 1.869,
+     "p95": 2.46,
+     "last": 3.365
+    },
+    "k2": {
+     "p50": 2.532,
+     "p95": 3.107,
+     "last": 4.334
+    },
+    "k3": {
+     "p50": 3.304,
+     "p95": 3.774,
+     "last": 5.7
+    },
+    "k4": {
+     "p50": 3.855,
+     "p95": 4.722,
+     "last": 6.073
+    },
+    "waggle_pull": null
+   },
+   {
+    "mode": "announce_pull_waggle",
+    "seed": 42,
+    "slot": 1,
+    "mb": 12.8378,
+    "k1": {
+     "p50": 2.1,
+     "p95": 2.993,
+     "last": 4.175
+    },
+    "k2": {
+     "p50": 2.675,
+     "p95": 3.613,
+     "last": 4.755
+    },
+    "k3": {
+     "p50": 3.286,
+     "p95": 4.173,
+     "last": 5.724
+    },
+    "k4": {
+     "p50": 4.13,
+     "p95": 5.067,
+     "last": 6.543
+    },
+    "waggle_pull": {
+     "announces_dropped": 0,
+     "announces_sent": 7955968,
+     "duplicate_proofs": 0,
+     "fetch_timeouts": 0,
+     "fetches_sent": 237568,
+     "fetches_unanswered": 0,
+     "proofs_rejected": 0,
+     "proofs_sent": 237568,
+     "queue_full": 0
+    }
+   },
+   {
+    "mode": "announce_pull_waggle",
+    "seed": 42,
+    "slot": 2,
+    "mb": 12.8378,
+    "k1": {
+     "p50": 1.382,
+     "p95": 1.931,
+     "last": 3.492
+    },
+    "k2": {
+     "p50": 2.098,
+     "p95": 2.591,
+     "last": 3.972
+    },
+    "k3": {
+     "p50": 2.662,
+     "p95": 3.148,
+     "last": 4.345
+    },
+    "k4": {
+     "p50": 3.258,
+     "p95": 3.953,
+     "last": 5.281
+    },
+    "waggle_pull": {
+     "announces_dropped": 0,
+     "announces_sent": 7955968,
+     "duplicate_proofs": 0,
+     "fetch_timeouts": 0,
+     "fetches_sent": 237568,
+     "fetches_unanswered": 0,
+     "proofs_rejected": 0,
+     "proofs_sent": 237568,
+     "queue_full": 0
+    }
+   },
+   {
+    "mode": "announce_pull",
+    "seed": 43,
+    "slot": 1,
+    "mb": 13.105,
+    "k1": {
+     "p50": 2.519,
+     "p95": 3.572,
+     "last": 4.516
+    },
+    "k2": {
+     "p50": 3.18,
+     "p95": 4.047,
+     "last": 5.319
+    },
+    "k3": {
+     "p50": 3.801,
+     "p95": 4.652,
+     "last": 6.187
+    },
+    "k4": {
+     "p50": 4.518,
+     "p95": 5.28,
+     "last": 6.41
+    },
+    "waggle_pull": null
+   },
+   {
+    "mode": "announce_pull",
+    "seed": 43,
+    "slot": 2,
+    "mb": 13.1138,
+    "k1": {
+     "p50": 1.835,
+     "p95": 2.462,
+     "last": 3.442
+    },
+    "k2": {
+     "p50": 2.442,
+     "p95": 3.03,
+     "last": 3.667
+    },
+    "k3": {
+     "p50": 3.145,
+     "p95": 3.689,
+     "last": 4.894
+    },
+    "k4": {
+     "p50": 3.839,
+     "p95": 4.587,
+     "last": 5.666
+    },
+    "waggle_pull": null
+   },
+   {
+    "mode": "announce_pull_waggle",
+    "seed": 43,
+    "slot": 1,
+    "mb": 12.8375,
+    "k1": {
+     "p50": 2.028,
+     "p95": 2.924,
+     "last": 3.917
+    },
+    "k2": {
+     "p50": 2.702,
+     "p95": 3.485,
+     "last": 4.543
+    },
+    "k3": {
+     "p50": 3.328,
+     "p95": 4.097,
+     "last": 5.246
+    },
+    "k4": {
+     "p50": 4.076,
+     "p95": 4.888,
+     "last": 6.015
+    },
+    "waggle_pull": {
+     "announces_dropped": 0,
+     "announces_sent": 7888512,
+     "duplicate_proofs": 0,
+     "fetch_timeouts": 0,
+     "fetches_sent": 237568,
+     "fetches_unanswered": 0,
+     "proofs_rejected": 0,
+     "proofs_sent": 237568,
+     "queue_full": 0
+    }
+   },
+   {
+    "mode": "announce_pull_waggle",
+    "seed": 43,
+    "slot": 2,
+    "mb": 12.8375,
+    "k1": {
+     "p50": 1.433,
+     "p95": 1.932,
+     "last": 2.749
+    },
+    "k2": {
+     "p50": 2.019,
+     "p95": 2.519,
+     "last": 3.377
+    },
+    "k3": {
+     "p50": 2.658,
+     "p95": 3.095,
+     "last": 3.816
+    },
+    "k4": {
+     "p50": 3.265,
+     "p95": 4.002,
+     "last": 5.543
+    },
+    "waggle_pull": {
+     "announces_dropped": 0,
+     "announces_sent": 7888512,
+     "duplicate_proofs": 0,
+     "fetch_timeouts": 0,
+     "fetches_sent": 237568,
+     "fetches_unanswered": 0,
+     "proofs_rejected": 0,
+     "proofs_sent": 237568,
+     "queue_full": 0
+    }
+   }
+  ]
  }
 }
