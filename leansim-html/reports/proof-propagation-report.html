@@ -90,29 +90,31 @@ i.sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; mar
 <main>
 
 <h1>Propagating committee proofs: five strategies in the second slot</h1>
-<p class="sub">leansim experiments on branches <code>feature/seacast-proofs</code> and <code>feature/staggered-proofs</code> · updated 27 November 2026 · Shadow simulations of 16 committees on 3,713 hosts, two proof rounds a slot apart</p>
+<p class="sub">leansim experiments on branches <code>feature/seacast-proofs</code>, <code>feature/staggered-proofs</code> and <code>feature/waggle-announce-pull</code> · updated 30 November 2026 · Shadow simulations of 16 committees on 3,713 hosts, two proof rounds a slot apart</p>
 
 <div class="summary">
 <p><b>Summary.</b> Every proof of every committee has to reach every host. We compared five ways of spreading 200 kB
 proofs: announce and pull, the whole proof on GossipSub, signed Merkle pieces on GossipSub (EIP-8411 style), the same
-pieces on Waggle, and SEACAST with Reed–Solomon coded chunks on Waggle. Each run now has two rounds: proofs are released
+pieces on Waggle, which we call <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs), and SEACAST with Reed–Solomon coded chunks on Waggle. Each run now has two rounds: proofs are released
 6 s into the run and new proofs from the same producers 12 s later, and <b>all numbers are from the second round</b>.
 The second round was faster than the first for every strategy except pieces on GossipSub, by
-0.22 to 0.41 s for Waggle and
+0.22 to 0.41 s for WOOF and
 0.76 to 1.25 s for announce and pull at the 95th percentile.
-<b>Waggle pieces stayed fastest with one and two proofs per committee. With four, announce and pull took the lead</b>
+<b>WOOF stayed fastest with one and two proofs per committee. With four, announce and pull took the lead</b>
 (2.05 against 2.87 s) while sending
-45% fewer bytes; Waggle kept the shorter tail in one of the two
-seeds and the only full coverage by 4 s in every run. SEACAST trailed Waggle pieces in every case, and pieces on
+45% fewer bytes; WOOF kept the shorter tail in one of the two
+seeds and the only full coverage by 4 s in every run. SEACAST trailed WOOF in every case, and pieces on
 GossipSub were still the slowest and the heaviest. <b>Staggering a committee's four aggregators 0.6 s apart, as the pq
 spec does</b> (section 5), got the first proof of every committee to 95% of hosts on average
 0.85 s sooner for the whole proof and 1.64 s sooner for SEACAST, no sooner
-for Waggle and 0.41 s later for announce and pull; all four proofs took
-0.50 to 0.73 s longer.</p>
+for WOOF and 0.41 s later for announce and pull; all four proofs took
+0.50 to 0.73 s longer. <b>Running announce and pull on Waggle</b> instead of a request-response stream per
+message (section 6) got the first proof to 95% of hosts 0.53 s sooner and all four 0.68 s sooner,
+with 2.1% fewer bytes.</p>
 <div class="tiles">
   <div class="tile"><div class="big">3.15 <span>→</span> 2.05 s</div><div class="what">95% of hosts hold a proof for every committee: whole proof → announce and pull</div></div>
-  <div class="tile"><div class="big">2.87 s</div><div class="what">the same for Waggle pieces, with every host ready by 4 s</div></div>
-  <div class="tile"><div class="big">85.6 <span>→</span> 13.1 MB</div><div class="what">sent per host for the 64 proofs; Waggle 23.7 MB</div></div>
+  <div class="tile"><div class="big">2.87 s</div><div class="what">the same for WOOF, with every host ready by 4 s</div></div>
+  <div class="tile"><div class="big">85.6 <span>→</span> 13.1 MB</div><div class="what">sent per host for the 64 proofs; WOOF 23.7 MB</div></div>
 </div>
 <p class="small" style="margin-bottom:0">Four proofs per committee, second round, mean of two seeds, proof traffic only on
 a lossless network. Baseline: the whole proof on GossipSub at the mesh-8 setting.</p>
@@ -121,10 +123,10 @@ a lossless network. Baseline: the whole proof on GossipSub at the mesh-8 setting
 <figure>
 <p class="chart-title">Seconds until 95% of hosts hold a proof for every committee, four proofs per committee, second round</p>
 <div id="c-head"></div>
-<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#CC79A7"></i>SEACAST on Waggle</span><span><i style="background:#009E73"></i>pieces on Waggle</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
+<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#CC79A7"></i>SEACAST on Waggle</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
 <figcaption>3,713 hosts, 64 proofs of 200,000 bytes released at the same instant, 12 s after a first round of 64 other
 proofs from the same producers. Mean of two seeds. Mesh settings are GossipSub's low / target / high. Announce and pull,
-Waggle pieces and SEACAST send nothing over a GossipSub mesh.</figcaption>
+WOOF and SEACAST send nothing over a GossipSub mesh.</figcaption>
 </figure>
 
 <h2 id="setup">1. What we simulate and what we measure</h2>
@@ -198,7 +200,7 @@ proof cannot go below 1.</li>
 <figure>
 <svg viewBox="0 0 720 510" role="img" aria-labelledby="st-title st-desc">
   <title id="st-title">What two neighbouring hosts exchange under each strategy</title>
-  <desc id="st-desc">Four panels, time running downwards. Announce and pull sends an announcement, a request and the whole proof. GossipSub sends the whole proof on every mesh link, including to hosts that already hold it. Pieces on GossipSub send many small pieces on every mesh link, each with the root signature. Waggle pushes a first piece with the root signature and further pieces without it, then advertises its inventory and serves requests for missing pieces.</desc>
+  <desc id="st-desc">Four panels, time running downwards. Announce and pull sends an announcement, a request and the whole proof. GossipSub sends the whole proof on every mesh link, including to hosts that already hold it. Pieces on GossipSub send many small pieces on every mesh link, each with the root signature. WOOF pushes a first piece with the root signature and further pieces without it, then advertises its inventory and serves requests for missing pieces.</desc>
   <defs>
     <marker id="p4o" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" fill="#D55E00"/></marker>
     <marker id="p4b" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" fill="#0072B2"/></marker>
@@ -256,7 +258,7 @@ proof cannot go below 1.</li>
   </g>
 
   <g transform="translate(360 255)">
-    <text x="180" y="24" text-anchor="middle" class="d-title">4. Pieces on Waggle</text>
+    <text x="180" y="24" text-anchor="middle" class="d-title">4. WOOF: pieces on Waggle</text>
     <text x="60" y="48" text-anchor="middle" class="d-text">A</text><text x="170" y="48" text-anchor="middle" class="d-text">B</text>
     <g stroke="#5f6b7a" stroke-width="1.5"><line x1="60" y1="58" x2="60" y2="204"/><line x1="170" y1="58" x2="170" y2="204"/></g>
     <line x1="60" y1="62" x2="164" y2="78" stroke="#0072B2" stroke-width="3" marker-end="url(#m4b)"/>
@@ -294,7 +296,7 @@ producer.</li>
 every message carries the signature, because a publisher cannot know which receivers already hold it. A piece message
 is 3,125 + 192 + 2,400 bytes. A host verifies a piece before it forwards it. This adapts the chunked GossipSub path of
 the EIP-8411 draft.</li>
-<li><b>Pieces on Waggle.</b> The pieces travel on Waggle streams between connected hosts, with no GossipSub involved. A
+<li><b>WOOF: pieces on Waggle.</b> <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs) is our name for this design. The pieces travel on Waggle streams between connected hosts, with no GossipSub involved. A
 host adds the signature to a piece only while the peer may lack it: it leaves it out once the peer has advertised or
 sent a piece of that proof, or once it has queued the peer a signed piece. A receiver refuses a piece without a
 signature while it holds no signed root. A host pushes each piece to at most two peers, picking those with the shortest
@@ -316,7 +318,7 @@ flight; queued chunks a peer has meanwhile claimed are cancelled, and pushes to 
 are skipped. A 1 Gbit/s producer stripes its first copies over every connection. Heartbeat gossip (700 ms) offers recent
 chunks to a sample of the other links, paced. <b>The root signature goes to a peer at most once per proof:</b> with
 the first chunk queued to it, and not at all once the peer has sent us a chunk, a holding or an offer of that proof,
-since it then holds the signed root. Waggle pieces follow the same rule.
+since it then holds the signed root. WOOF follows the same rule.
 Simplifications: the per-peer queue never refuses, card 16's guard, scoring and group expiry are left out, and chunks are
 not compressed (the proof bytes are random).</li>
 </ul>
@@ -332,13 +334,13 @@ below).</figcaption>
 <tr class="grp"><td colspan="5">One proof per committee</td></tr>
 <tr><td>Announce and pull</td><td>3.81 / 3.62</td><td>3.05 / 2.83</td><td>−0.76 / −0.79</td><td>+0.1% / +0.1%</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>3.16 / 3.07</td><td>1.80 / 1.84</td><td>−1.36 / −1.23</td><td>−11.2% / −10.8%</td></tr>
-<tr><td>Pieces on Waggle</td><td>1.83 / 1.83</td><td>1.44 / 1.43</td><td>−0.39 / −0.41</td><td>+5.7% / +6.1%</td></tr>
+<tr><td>WOOF</td><td>1.83 / 1.83</td><td>1.44 / 1.43</td><td>−0.39 / −0.41</td><td>+5.7% / +6.1%</td></tr>
 <tr><td>SEACAST on Waggle</td><td>2.05 / 2.03</td><td>1.86 / 1.82</td><td>−0.19 / −0.21</td><td>−6.5% / −5.7%</td></tr>
 <tr class="gap"><td colspan="5"></td></tr>
 <tr class="grp"><td colspan="5">Two proofs per committee</td></tr>
 <tr><td>Announce and pull</td><td>3.35 / 3.41</td><td>2.33 / 2.33</td><td>−1.02 / −1.08</td><td>+0.1% / +0.1%</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>3.37 / 3.53</td><td>2.24 / 2.35</td><td>−1.14 / −1.18</td><td>−4.6% / −5.1%</td></tr>
-<tr><td>Pieces on Waggle</td><td>2.09 / 2.09</td><td>1.86 / 1.84</td><td>−0.23 / −0.25</td><td>+5.0% / +5.0%</td></tr>
+<tr><td>WOOF</td><td>2.09 / 2.09</td><td>1.86 / 1.84</td><td>−0.23 / −0.25</td><td>+5.0% / +5.0%</td></tr>
 <tr><td>SEACAST on Waggle</td><td>2.96 / 3.00</td><td>2.60 / 2.65</td><td>−0.36 / −0.35</td><td>−5.5% / −5.9%</td></tr>
 <tr class="gap"><td colspan="5"></td></tr>
 <tr class="grp"><td colspan="5">Four proofs per committee</td></tr>
@@ -346,7 +348,7 @@ below).</figcaption>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>3.66 / 3.98</td><td>3.17 / 3.14</td><td>−0.50 / −0.84</td><td>−6.0% / −5.0%</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;3/4/6</td><td>4.22 / 4.33</td><td>3.14 / 3.27</td><td>−1.08 / −1.06</td><td>−1.5% / −1.7%</td></tr>
 <tr class="neg"><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>11.05 / 11.34</td><td>12.46 / 12.53</td><td>+1.41 / +1.19</td><td>+3.5% / +3.3%</td></tr>
-<tr><td>Pieces on Waggle</td><td>3.10 / 3.10</td><td>2.87 / 2.88</td><td>−0.23 / −0.22</td><td>+2.3% / +2.4%</td></tr>
+<tr><td>WOOF</td><td>3.10 / 3.10</td><td>2.87 / 2.88</td><td>−0.23 / −0.22</td><td>+2.3% / +2.4%</td></tr>
 <tr><td>SEACAST on Waggle</td><td>4.29 / 4.28</td><td>3.80 / 3.81</td><td>−0.49 / −0.47</td><td>−2.4% / −2.7%</td></tr>
 </table></div>
 <p class="small">Each cell is seed 42 / seed 43. A negative change means round 2 was faster. Red rows were slower in round 2.</p>
@@ -354,7 +356,7 @@ below).</figcaption>
 seed, and the gain is not specific to GossipSub.</b> The whole proof on GossipSub gained
 0.50 to 1.36 s at the 95th percentile, but announce and pull, which uses
 no mesh, gained 0.76 to 1.25 s. SEACAST gained
-0.19 to 0.49 s and Waggle pieces 0.22 to
+0.19 to 0.49 s and WOOF 0.22 to
 0.41 s.</div>
 <ul>
 <li><b>What the second round inherits.</b> The connections have already carried a round of proofs. Our QUIC
@@ -367,7 +369,7 @@ the main cost, the whole proof would gain clearly more than announce and pull, w
 overlap.
 The whole proof also sent 5 to 11% fewer bytes in round 2,
 which fits fewer duplicate forwards, but we did not count mesh sizes or duplicates per round.</li>
-<li><b>The ranking moves.</b> In round 1 Waggle had the lowest 95th percentile in all six cases, as in the earlier
+<li><b>The ranking moves.</b> In round 1 WOOF had the lowest 95th percentile in all six cases, as in the earlier
 report. In round 2 announce and pull overtook it with four proofs per committee in both seeds, and with one proof per
 committee the whole proof on GossipSub, third in round 1, tied SEACAST for second.</li>
 <li><b>Pieces on GossipSub got slower</b>, by 1.19 and
@@ -382,20 +384,20 @@ within 9.68 s.</li>
 <figure><p class="chart-title">95th-percentile host ready (s)</p><div id="c-p95"></div></figure>
 <figure><p class="chart-title">MB sent per host</p><div id="c-mb"></div></figure>
 </div>
-<div class="legend" style="margin-bottom:14px"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#CC79A7"></i>SEACAST on Waggle</span><span><i style="background:#009E73"></i>pieces on Waggle</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
+<div class="legend" style="margin-bottom:14px"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#CC79A7"></i>SEACAST on Waggle</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
 <p class="small">Round 2, mean of two seeds, GossipSub at the mesh-8 setting. The horizontal axis is the number of
 proofs per committee. Pieces on GossipSub were run with four proofs per committee only and are in the table.</p>
 <div class="scroll"><table><tr><th>Strategy</th><th>Median<br>host (s)</th><th>95th-percentile<br>host (s)</th><th>Last<br>host (s)</th><th>MB sent<br>per host</th><th>× one<br>copy</th></tr>
 <tr class="grp"><td colspan="6">One proof per committee: 16 proofs, 3.20 MB per host for one copy of each</td></tr>
 <tr><td>Announce and pull</td><td>2.16 / 2.00</td><td>3.05 / 2.83</td><td>3.96 / 3.67</td><td>3.3 / 3.3</td><td>1.02 / 1.02</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1.07 / 1.18</td><td>1.80 / 1.84</td><td>3.73 / 2.91</td><td>20.3 / 20.2</td><td>6.36 / 6.32</td></tr>
-<tr class="best"><td>Pieces on Waggle</td><td>1.24 / 1.23</td><td>1.44 / 1.43</td><td>1.90 / 2.06</td><td>5.8 / 5.8</td><td>1.82 / 1.82</td></tr>
+<tr class="best"><td>WOOF</td><td>1.24 / 1.23</td><td>1.44 / 1.43</td><td>1.90 / 2.06</td><td>5.8 / 5.8</td><td>1.82 / 1.82</td></tr>
 <tr><td>SEACAST on Waggle</td><td>1.62 / 1.52</td><td>1.86 / 1.82</td><td>2.79 / 2.88</td><td>7.6 / 7.7</td><td>2.38 / 2.41</td></tr>
 <tr class="gap"><td colspan="6"></td></tr>
 <tr class="grp"><td colspan="6">Two proofs per committee: 32 proofs, 6.40 MB per host for one copy of each</td></tr>
 <tr><td>Announce and pull</td><td>1.70 / 1.74</td><td>2.33 / 2.33</td><td>3.35 / 3.60</td><td>6.6 / 6.6</td><td>1.02 / 1.02</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1.28 / 1.34</td><td>2.24 / 2.35</td><td>4.50 / 5.76</td><td>43.7 / 43.5</td><td>6.83 / 6.79</td></tr>
-<tr class="best"><td>Pieces on Waggle</td><td>1.65 / 1.64</td><td>1.86 / 1.84</td><td>2.26 / 2.17</td><td>11.3 / 11.2</td><td>1.77 / 1.76</td></tr>
+<tr class="best"><td>WOOF</td><td>1.65 / 1.64</td><td>1.86 / 1.84</td><td>2.26 / 2.17</td><td>11.3 / 11.2</td><td>1.77 / 1.76</td></tr>
 <tr><td>SEACAST on Waggle</td><td>2.02 / 2.06</td><td>2.60 / 2.65</td><td>3.76 / 3.88</td><td>16.0 / 16.1</td><td>2.50 / 2.51</td></tr>
 <tr class="gap"><td colspan="6"></td></tr>
 <tr class="grp"><td colspan="6">Four proofs per committee: 64 proofs, 12.80 MB per host for one copy of each</td></tr>
@@ -403,31 +405,31 @@ proofs per committee. Pieces on GossipSub were run with four proofs per committe
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1.67 / 1.72</td><td>3.17 / 3.14</td><td>6.93 / 6.39</td><td>85.9 / 85.4</td><td>6.71 / 6.67</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;3/4/6</td><td>1.77 / 1.75</td><td>3.14 / 3.27</td><td>9.95 / 7.06</td><td>70.9 / 70.7</td><td>5.54 / 5.53</td></tr>
 <tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>7.11 / 6.80</td><td>12.46 / 12.53</td><td>19.48 / 18.73</td><td>112.7 / 112.3</td><td>8.81 / 8.77</td></tr>
-<tr><td>Pieces on Waggle</td><td>2.43 / 2.44</td><td>2.87 / 2.88</td><td>3.38 / 3.45</td><td>23.7 / 23.7</td><td>1.86 / 1.85</td></tr>
+<tr><td>WOOF</td><td>2.43 / 2.44</td><td>2.87 / 2.88</td><td>3.38 / 3.45</td><td>23.7 / 23.7</td><td>1.86 / 1.85</td></tr>
 <tr><td>SEACAST on Waggle</td><td>2.99 / 2.92</td><td>3.80 / 3.81</td><td>5.89 / 5.05</td><td>35.7 / 35.7</td><td>2.79 / 2.79</td></tr>
 </table></div>
 <p class="small">Round 2. Each cell is seed 42 / seed 43. Mesh settings are GossipSub's low/target/high. 3,713 hosts.
 The shaded row has the lowest 95th percentile of its group.</p>
-<div class="finding"><b>Waggle pieces had the lowest 95th percentile with one and two proofs per committee, and the
+<div class="finding"><b>WOOF had the lowest 95th percentile with one and two proofs per committee, and the
 only full coverage by 4 s in every run.</b> Its 95th-percentile host was ready after 1.43,
 1.85 and 2.87 s with one, two and four proofs per committee, and its last host
 after at most 3.45 s.</div>
 <div class="finding"><b>With four proofs per committee announce and pull was fastest at the median and the 95th
 percentile</b>: 1.43 / 1.48 s and 2.03 / 2.07 s against
-2.43 / 2.44 s and 2.87 / 2.88 s for Waggle, at 2.5%
+2.43 / 2.44 s and 2.87 / 2.88 s for WOOF, at 2.5%
 above one copy. Its tail is less even: its last host was ready after 4.44 / 2.94 s against
 3.38 / 3.45 s, and 3,712 and 3,713 hosts were
 ready by 4 s.</div>
 <ul>
 <li><b>Announce and pull gets faster with more proofs.</b> Its 95th percentile falls from
 2.94 to 2.05 s as producers are added, probably because a host
-needs only one proof per committee and more producers put one closer; we did not measure hop counts. Waggle goes the
+needs only one proof per committee and more producers put one closer; we did not measure hop counts. WOOF goes the
 other way, from 1.43 to 2.87 s. We did not test more than four.</li>
 <li><b>The whole proof on GossipSub</b> sends 6.3 to 6.8 times
 the one-copy bytes. In the second round it ties SEACAST for second with one proof per committee, ties announce and pull
-for second with two (each ahead in one seed), and with four comes after announce and pull and Waggle, at 3.17 / 3.14 s; its last host needs
+for second with two (each ahead in one seed), and with four comes after announce and pull and WOOF, at 3.17 / 3.14 s; its last host needs
 6.93 / 6.39 s.</li>
-<li><b>SEACAST trails Waggle pieces in every case and seed</b>, at 1.86 / 1.82, 2.60 / 2.65 and
+<li><b>SEACAST trails WOOF in every case and seed</b>, at 1.86 / 1.82, 2.60 / 2.65 and
 3.80 / 3.81 s against 1.44 / 1.43, 1.86 / 1.84 and 2.87 / 2.88 s, and
 35.7 against 23.7 MB per host with four proofs per committee. With two and four
 proofs it is the slowest strategy apart from pieces on GossipSub; with one it ties the whole proof (ahead in one seed,
@@ -469,7 +471,7 @@ section 4. Every host got all four proofs of every committee in every run.</li>
 <figure><p class="chart-title">Whole proof on GossipSub, mesh 3 / 4 / 6</p><div id="c-st-gs"></div></figure>
 </div>
 <div class="two">
-<figure><p class="chart-title">Pieces on Waggle</p><div id="c-st-wg"></div></figure>
+<figure><p class="chart-title">WOOF</p><div id="c-st-wg"></div></figure>
 <figure><p class="chart-title">SEACAST on Waggle</p><div id="c-st-sc"></div></figure>
 </div>
 <p class="small">Seconds from position 0's broadcast until 95% of hosts hold <i>k</i> proofs of every committee, slot 2,
@@ -485,7 +487,7 @@ mean of two seeds. Solid: staggered 0.6 s apart. Dashed: all four together.</p>
 <tr><td>Staggered, from the k-th broadcast</td><td>2.33 / 2.50</td><td>3.56 / 3.54</td><td>4.56 / 4.49</td><td>5.12 / 5.24</td><td>–</td></tr>
 <tr><td>Simultaneous</td><td>3.31 / 3.22</td><td>4.42 / 4.31</td><td>5.32 / 5.41</td><td>6.49 / 6.46</td><td>70.9 / 70.7</td></tr>
 <tr class="gap"><td colspan="6"></td></tr>
-<tr class="grp"><td colspan="6">Pieces on Waggle</td></tr>
+<tr class="grp"><td colspan="6">WOOF</td></tr>
 <tr><td>Staggered, from position 0's broadcast</td><td>2.88 / 2.86</td><td>3.22 / 3.20</td><td>3.41 / 3.38</td><td>3.77 / 3.68</td><td>22.9 / 22.8</td></tr>
 <tr><td>Staggered, from the k-th broadcast</td><td>2.88 / 2.86</td><td>2.62 / 2.60</td><td>2.21 / 2.18</td><td>1.97 / 1.88</td><td>–</td></tr>
 <tr><td>Simultaneous</td><td>2.87 / 2.86</td><td>2.97 / 2.96</td><td>3.09 / 3.07</td><td>3.23 / 3.22</td><td>23.8 / 23.7</td></tr>
@@ -503,10 +505,10 @@ was faster in both seeds, by 0.98 / 0.72 s, and SEACAST by 1.41 / 1.87 s at the 
 percentile. With all four released together, a host's first proof of a committee came from position 0 in
 24 to 32% of
 (host, committee) pairs, about one in four, and the four proofs shared the uplinks. Staggered, position 0 had 0.6 s to
-itself: for the whole proof, Waggle and SEACAST it supplied at least
+itself: for the whole proof, WOOF and SEACAST it supplied at least
 98% of first proofs.</div>
 <ul>
-<li><b>Waggle's 95th percentile did not move</b> at <i>k</i> = 1 (2.88 / 2.86 against
+<li><b>WOOF's 95th percentile did not move</b> at <i>k</i> = 1 (2.88 / 2.86 against
 2.87 / 2.86 s), although its median host was ready about
 0.7 s sooner. We did not look into
 what holds its tail.</li>
@@ -517,14 +519,14 @@ which suggests that position 0 alone was often too far away. That is our reading
 <li><b>All four proofs took longer in every strategy and seed</b>, by 0.43 to 0.95 s
 (0.50 to 0.73 s as means of the two seeds), less than
 the 1.8 s by which the last broadcast moved. Counted from its own
-broadcast, Waggle delivered each later proof faster (2.88 / 2.86 s for
+broadcast, WOOF delivered each later proof faster (2.88 / 2.86 s for
 the first, 1.97 / 1.88 s for the fourth), and the whole proof slower
 (2.33 / 2.50 against
 5.12 / 5.24 s).</li>
-<li><b>The order for all four proofs stayed the same</b> under both schedules and in both seeds: Waggle, announce and
-pull, SEACAST, the whole proof. For the first proof, staggered, Waggle came last in both seeds and the order of the other
+<li><b>The order for all four proofs stayed the same</b> under both schedules and in both seeds: WOOF, announce and
+pull, SEACAST, the whole proof. For the first proof, staggered, WOOF came last in both seeds and the order of the other
 three differed between seeds.</li>
-<li><b>Staggered, SEACAST sent 15% fewer bytes per host</b>, Waggle
+<li><b>Staggered, SEACAST sent 15% fewer bytes per host</b>, WOOF
 3.6% and the whole proof 2.1% fewer, comparing the means of the two seeds;
 announce and pull sent the same.</li>
 </ul>
@@ -533,11 +535,66 @@ announce and pull sent the same.</li>
 move proofs only; signatures, proving and the proposer's merge are not simulated. With all four together, the ready times
 are within 0.17 s of the four-proof rows of section 4, which released 4.2 s earlier.</p>
 
-<h2 id="bytes">6. How many bytes each strategy sends</h2>
+<h2 id="waggle-pull">6. Announce and pull on Waggle</h2>
+<p>Announce and pull sends each announcement and each request as a request-response exchange on a new QUIC stream.
+Opening the stream costs nothing, but libp2p's protocol negotiation (multistream-select) waits one round trip for the
+peer to confirm the protocol before the request goes out. Waggle opens one stream per peer and topic when it
+subscribes and keeps it, so after that a message is just a frame on an open stream. We ran the same announce-and-pull
+policy on one Waggle topic.</p>
+<ul>
+<li><b>Same policy.</b> A host that holds a proof announces it to every peer. A host that lacks it fetches the whole
+proof from the first peer that announced it, then from the next if that fails; both arms share this code. On Waggle a
+message is an announcement, a request or the proof, with no acknowledgement and no "missing" reply. A request with no
+proof back after 10 s goes to the next announcer, as on request-response.</li>
+<li><b>What should change.</b> Reading the code, a hop costs about 3.5 round trips before the proof starts to arrive
+on request-response (negotiate and announce, negotiate and request, then the reply) and about 1.5 on Waggle. We did not
+log hops, so this is our reading of the code, not a measurement. One topic also means that the proofs a host sends to
+one peer go out one after another on one stream, where request-response sends each on its own stream.</li>
+<li><b>Same runs as section 5.</b> The staggered schedule, four producers per committee, seeds 42 and 43. The
+request-response rows are section 5's staggered announce-and-pull runs: rerun with this binary, they matched host for
+host. Both arms delivered every proof to every host in both slots.</li>
+</ul>
+<div class="two">
+<figure><p class="chart-title">Slot 2</p><div id="c-wp"></div></figure>
+<figure><p class="chart-title">Slot 1</p><div id="c-wp1"></div></figure>
+</div>
+<div class="legend"><span><i style="background:#E69F00"></i>announce and pull, request-response</span><span><i style="background:#56B4E9"></i>announce and pull, Waggle</span></div>
+<p class="small">Seconds from position 0's broadcast until 95% of hosts hold <i>k</i> proofs of every committee, mean of
+two seeds. Only slot 2 is in the table.</p>
+<div class="scroll"><table><tr><th>Slot 2 (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
+<tr><td>Request-response, 95th-percentile host</td><td>2.46 / 2.46</td><td>3.11 / 3.03</td><td>3.77 / 3.69</td><td>4.72 / 4.59</td><td>13.1 / 13.1</td></tr>
+<tr><td>Waggle, 95th-percentile host</td><td>1.93 / 1.93</td><td>2.59 / 2.52</td><td>3.15 / 3.10</td><td>3.95 / 4.00</td><td>12.8 / 12.8</td></tr>
+<tr><td>Request-response, last host</td><td>3.37 / 3.44</td><td>4.33 / 3.67</td><td>5.70 / 4.89</td><td>6.07 / 5.67</td><td>–</td></tr>
+<tr><td>Waggle, last host</td><td>3.49 / 2.75</td><td>3.97 / 3.38</td><td>4.34 / 3.82</td><td>5.28 / 5.54</td><td>–</td></tr>
+</table></div>
+<p class="small">Seed 42 / seed 43, seconds from position 0's broadcast.</p>
+<div class="finding"><b>On Waggle, announce and pull got the first proof of every committee to 95% of hosts
+0.53 s sooner and all four 0.68 s sooner</b>, faster at every <i>k</i> in both seeds, while sending
+2.1% fewer bytes (means of the two seeds, before rounding). Every request was answered by the first peer asked: no request timed out and no proof
+arrived twice.</div>
+<ul>
+<li><b>The median host gained less</b> on the first proof, 0.44 s
+(1.87 / 1.83 against 1.38 / 1.43 s).</li>
+<li><b>The last host</b> got all four proofs sooner on Waggle in both seeds (6.07 / 5.67 against
+5.28 / 5.54 s); for the first proof it was later in seed 42 and sooner in seed 43.</li>
+<li><b>Slot 1 gained as well</b>: 0.63 s for the first proof and 0.41 s for all four.</li>
+<li><b>Against the other strategies of section 5</b>, staggered: announce and pull on Waggle had the fastest first proof
+of every committee in both seeds. WOOF still got all four proofs to 95% of hosts sooner
+(3.77 / 3.68 s against 3.95 / 4.00 s for announce and pull on Waggle), at 22.9 / 22.8 MB per host
+against 12.8 / 12.8 MB.</li>
+<li><b>Bytes.</b> Waggle sends no acknowledgements and no per-message protocol negotiation. A host announces every
+proof to each of its peers, 33.5 / 33.2 announcements per host and proof, about its number of
+connections.</li>
+</ul>
+<p class="small">The gain comes from the stream setup, the missing acknowledgements and the different stream
+scheduling together; these runs do not separate them. Setting libp2p's lazy negotiation (<code>V1Lazy</code>) on
+request-response would remove the negotiation round trips alone and is not tested here.</p>
+
+<h2 id="bytes">7. How many bytes each strategy sends</h2>
 <figure>
 <p class="chart-title">Bytes sent per host, as a multiple of one copy of every proof (four proofs per committee, round 2)</p>
 <div id="c-ratio"></div>
-<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#CC79A7"></i>SEACAST on Waggle</span><span><i style="background:#009E73"></i>pieces on Waggle</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
+<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#CC79A7"></i>SEACAST on Waggle</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
 <figcaption>One copy of each of the 64 proofs for every other host is 12.80 MB per host. Mean of two
 seeds.</figcaption>
 </figure>
@@ -546,7 +603,7 @@ seeds.</figcaption>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1071 / 1064</td><td>1166 / 1158</td><td>1143 / 1134</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;3/4/6</td><td>–</td><td>–</td><td>908 / 905</td></tr>
 <tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>–</td><td>–</td><td>1561 / 1554</td></tr>
-<tr><td>Pieces on Waggle</td><td>165 / 164</td><td>153 / 151</td><td>171 / 170</td></tr>
+<tr><td>WOOF</td><td>165 / 164</td><td>153 / 151</td><td>171 / 170</td></tr>
 <tr><td>SEACAST on Waggle</td><td>276 / 282</td><td>300 / 302</td><td>358 / 358</td></tr>
 </table></div>
 <p class="small">Round 2, seed 42 / seed 43. The proof itself is 200 kB. Overhead is everything else a host sends
@@ -565,19 +622,19 @@ Merkle path on 3,125 bytes of data. The root signature rides on 5.8 to
 9.6 per host and proof against about 33 connections per host, and makes up
 3.6 to 4.2% of the bytes. The rest is mostly duplicate
 chunks, holdings, offers and asks; we have not split the bytes by message kind.</li>
-<li><b>Waggle: 1.76 to 1.86.</b> The Merkle paths add 6.1% to every
+<li><b>WOOF: 1.76 to 1.86.</b> The Merkle paths add 6.1% to every
 piece. The signature rides on 12 to 15% of the piece
 messages, 11.8 to 13.8 per host and proof, and makes up
-7.6 to 9.1% of the bytes. Waggle sent
+7.6 to 9.1% of the bytes. WOOF sent
 2 to 6% more in round 2 than in round 1; we have not looked into why.</li>
 </ul>
 <p>For scale, a 50 Mbit/s uplink moves 6.25 MB per second. With four proofs per committee the whole proof on GossipSub
 sends 86 MB per host on average and pieces on GossipSub 112 MB, about
 14 and 18 s of such an uplink, against
-2.1 s for announce and pull and 3.8 s for Waggle. These are
+2.1 s for announce and pull and 3.8 s for WOOF. These are
 averages; we recorded neither queues nor per-host bytes, and the 1 Gbit/s hosts likely send more.</p>
 
-<h2 id="mesh">7. A smaller GossipSub mesh</h2>
+<h2 id="mesh">8. A smaller GossipSub mesh</h2>
 <p>We ran the whole proof with four proofs per committee at both the mesh-8 setting (low 4, target 8, high 12) and the
 mesh-4 setting (low 3, target 4, high 6), on the same connections, placement and producers. The rows are in the last
 group of the table in section 4.</p>
@@ -588,34 +645,34 @@ is 0.05 s later. In the first round it was
 9.95 / 7.06 s against 6.93 / 6.39 s in round 2), and it still sends more than five
 times the one-copy bytes.</div>
 
-<h2 id="conclusion">8. Conclusion</h2>
-<p>In a warmed-up network the choice between Waggle pieces and announce and pull depends on the number of proofs and on
+<h2 id="conclusion">9. Conclusion</h2>
+<p>In a warmed-up network the choice between WOOF and announce and pull depends on the number of proofs and on
 what matters: the 95th percentile, the tail or the bytes.</p>
 <div class="scroll"><table><tr><th>Four proofs per committee, round 2, mean of two seeds</th><th>Median host</th><th>95th-percentile host</th><th>Last host</th><th>MB sent per host</th></tr>
 <tr class="base"><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1.69 s</td><td>3.15 s</td><td>6.66 s</td><td>85.6</td></tr>
 <tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>6.96 s</td><td>12.49 s</td><td>19.11 s</td><td>112.5</td></tr>
 <tr><td>SEACAST on Waggle</td><td>2.96 s</td><td>3.81 s</td><td>5.47 s</td><td>35.7</td></tr>
-<tr class="best"><td>Pieces on Waggle</td><td>2.44 s</td><td>2.87 s</td><td>3.41 s</td><td>23.7</td></tr>
+<tr class="best"><td>WOOF</td><td>2.44 s</td><td>2.87 s</td><td>3.41 s</td><td>23.7</td></tr>
 <tr class="best"><td>Announce and pull</td><td>1.46 s</td><td>2.05 s</td><td>3.69 s</td><td>13.1</td></tr>
 </table></div>
 <ul>
 <li><b>Announce and pull</b> is the cheapest, within 2.5% of one copy, and with four proofs per
 committee also the fastest at the median and the 95th percentile. With one proof per committee it is
-1.51 s behind Waggle at the 95th percentile, and its last host varies
+1.51 s behind WOOF at the 95th percentile, and its last host varies
 more from seed to seed.</li>
-<li><b>Waggle pieces</b> (64 pieces with their Merkle paths, the root signature sent to a peer only while it may lack it,
-a short push followed by rarest-first requests) are the fastest with one and two proofs per committee and the only
+<li><b>WOOF</b> (64 pieces with their Merkle paths, the root signature sent to a peer only while it may lack it,
+a short push followed by rarest-first requests) is the fastest with one and two proofs per committee and the only
 strategy with every host ready by 4 s in every run, at 1.8 to 1.9 times
 the one-copy bytes.</li>
 <li><b>The whole proof on GossipSub</b> gains, with announce and pull, the most from the warm network, but sends more
-than six times the one-copy bytes. <b>SEACAST as specified</b> trails Waggle pieces; it is the one to tune if erasure coding matters, for example
+than six times the one-copy bytes. <b>SEACAST as specified</b> trails WOOF; it is the one to tune if erasure coding matters, for example
 against withholding producers, which none of these runs model. <b>Pieces on GossipSub</b> with the signature in every
 piece do not keep up with a 12 s slot at four proofs per committee.</li>
 </ul>
-<p class="small">The earlier single-round report found Waggle fastest in all six cases. That still holds for the first
+<p class="small">The earlier single-round report found WOOF fastest in all six cases. That still holds for the first
 round of these runs; the second round changes the result with four proofs per committee. These are proof transfers
 only: neither round carries signature traffic or proving, which would compete for the same uplinks in a real slot.</p>
-<pre><code># src/node/subnet_proof_waggle.rs (Waggle pieces)
+<pre><code># src/node/subnet_proof_waggle.rs (WOOF)
 FANOUT = 2; PUSH_WINDOW = 250 ms; ANNOUNCE_INTERVAL = 50 ms; REQUEST_DELAY = 100 ms; request timeout = 550 ms
 
 # src/node/seacast.rs (SEACAST reference values)
@@ -627,7 +684,7 @@ IWANT_WINDOW = 200 ms; PROMISE = 400 ms; PARK_TTL = 30 s; WINDOW_TIMEOUT = 500 m
 the proof-only runner: round <i>r</i> releases at <code>release_ms + r × slot_ms</code>, and its proofs are numbered
 apart from earlier rounds' so they are new objects. Each host logs its bytes and counters separately per round.</p>
 <div class="scroll"><table><tr><th>Where</th><th>Setting</th><th>Meaning</th></tr>
-<tr><td><code>scripts/subnet-proof-campaign.py</code></td><td><code>--modes</code></td><td style="text-align:left;white-space:normal"><code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), <code>waggle</code>, <code>seacast</code></td></tr>
+<tr><td><code>scripts/subnet-proof-campaign.py</code></td><td><code>--modes</code></td><td style="text-align:left;white-space:normal"><code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), <code>waggle</code> (WOOF), <code>seacast</code>, <code>announce_pull_waggle</code> (section 6)</td></tr>
 <tr><td></td><td><code>--network-config</code></td><td style="text-align:left;white-space:normal">Reuse an experiment's hosts, placement, links and peer graph; here the 32k-mix network with <code>nodes_3713_mix.csv</code></td></tr>
 <tr><td></td><td><code>--copies 1 2 4</code></td><td style="text-align:left;white-space:normal">Producers per committee</td></tr>
 <tr><td></td><td><code>--proof-bytes 200000 --chunks 64</code></td><td style="text-align:left;white-space:normal">Proof size and number of pieces; for SEACAST the number of data chunks, to which it adds as many parity chunks</td></tr>
@@ -649,6 +706,13 @@ the earlier report's section 5 were not rerun.</p>
 --release-ms 10200 --aggregator-delay-ms 600</code> (staggered) or <code>0</code> (together), otherwise as above, with
 <code>--gossip-mesh 3 4 6</code> for the whole proof. With the delay at 0 the new binary reproduced the section 4
 announce-and-pull run of seed 42 host for host, in both rounds. Two runs at a time, each on 24 logical CPUs.</p>
+<p>Section 6 runs on branch <code>feature/waggle-announce-pull</code> with binary <code>d9655fa594393f51…</code>, which
+adds the mode <code>announce_pull_waggle</code> (<code>src/node/subnet_proof_waggle_pull.rs</code>): one Waggle topic,
+messages of up to the proof plus 1 KiB, up to 1,024 messages queued per peer, and the 10 s request timeout of the
+request-response arm. Settings as for section 5's staggered runs, <code>--modes announce_pull announce_pull_waggle</code>.
+Its host logs also count requests, proofs sent, timeouts and duplicate proofs. A 16-host smoke run passed first. One run
+per seed, each on 24 logical CPUs. This section is generated by <code>build/section6.py</code> from
+<code>build/waggle-pull-rows.json</code>.</p>
 
 </main>
 <script>
@@ -742,12 +806,12 @@ function countries(id, rows) {
 const two = v => v.toFixed(2);
 
 // All numbers: proof-propagation-data.json. Charts are means of seeds 42 and 43 on 3,713 hosts, round 2.
-hbar('c-head', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 3.15, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 3.2, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 12.49, "color": "#0072B2"}, {"label": "SEACAST on Waggle", "value": 3.81, "color": "#CC79A7"}, {"label": "pieces on Waggle", "value": 2.87, "color": "#009E73"}, {"label": "announce and pull", "value": 2.05, "color": "#E69F00"}], { fmt: two, max: 13.2, labelW: 300 });
-hbar('c-warm', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 0.67, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 1.07, "color": "#8a8f98"}, {"label": "SEACAST on Waggle", "value": 0.48, "color": "#CC79A7"}, {"label": "pieces on Waggle", "value": 0.23, "color": "#009E73"}, {"label": "announce and pull", "value": 1.22, "color": "#E69F00"}], { fmt: two, max: 1.4, labelW: 300 });
+hbar('c-head', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 3.15, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 3.2, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 12.49, "color": "#0072B2"}, {"label": "SEACAST on Waggle", "value": 3.81, "color": "#CC79A7"}, {"label": "WOOF", "value": 2.87, "color": "#009E73"}, {"label": "announce and pull", "value": 2.05, "color": "#E69F00"}], { fmt: two, max: 13.2, labelW: 300 });
+hbar('c-warm', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 0.67, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 1.07, "color": "#8a8f98"}, {"label": "SEACAST on Waggle", "value": 0.48, "color": "#CC79A7"}, {"label": "WOOF", "value": 0.23, "color": "#009E73"}, {"label": "announce and pull", "value": 1.22, "color": "#E69F00"}], { fmt: two, max: 1.4, labelW: 300 });
 
 const copies = ['1', '2', '4'];
-lines('c-p95', copies, [{"name": "whole", "color": "#8a8f98", "values": [1.82, 2.29, 3.15]}, {"name": "A&amp;P", "color": "#E69F00", "values": [2.94, 2.33, 2.05]}, {"name": "SEACAST", "color": "#CC79A7", "values": [1.84, 2.62, 3.81]}, {"name": "Waggle", "color": "#009E73", "values": [1.43, 1.85, 2.87]}], { ymin: 1, ymax: 4, ystep: 0.5, xlabel: 'proofs per committee' });
-lines('c-mb', copies, [{"name": "whole", "color": "#8a8f98", "values": [20.3, 43.6, 85.6]}, {"name": "A&amp;P", "color": "#E69F00", "values": [3.3, 6.6, 13.1]}, {"name": "SEACAST", "color": "#CC79A7", "values": [7.7, 16.0, 35.7]}, {"name": "Waggle", "color": "#009E73", "values": [5.8, 11.3, 23.7]}], { ymin: 0, ymax: 100, ystep: 20, xlabel: 'proofs per committee' });
+lines('c-p95', copies, [{"name": "whole", "color": "#8a8f98", "values": [1.82, 2.29, 3.15]}, {"name": "A&amp;P", "color": "#E69F00", "values": [2.94, 2.33, 2.05]}, {"name": "SEACAST", "color": "#CC79A7", "values": [1.84, 2.62, 3.81]}, {"name": "WOOF", "color": "#009E73", "values": [1.43, 1.85, 2.87]}], { ymin: 1, ymax: 4, ystep: 0.5, xlabel: 'proofs per committee' });
+lines('c-mb', copies, [{"name": "whole", "color": "#8a8f98", "values": [20.3, 43.6, 85.6]}, {"name": "A&amp;P", "color": "#E69F00", "values": [3.3, 6.6, 13.1]}, {"name": "SEACAST", "color": "#CC79A7", "values": [7.7, 16.0, 35.7]}, {"name": "WOOF", "color": "#009E73", "values": [5.8, 11.3, 23.7]}], { ymin: 0, ymax: 100, ystep: 20, xlabel: 'proofs per committee' });
 
 const st = {"announce_pull": [{"name": "staggered", "dash": false, "values": [2.46, 3.07, 3.73, 4.65], "color": "#E69F00"}, {"name": "together", "dash": true, "values": [2.06, 2.48, 3.08, 3.93], "color": "#E69F00"}], "gossipsub": [{"name": "staggered", "dash": false, "values": [2.42, 4.15, 5.72, 6.98], "color": "#8a8f98"}, {"name": "together", "dash": true, "values": [3.27, 4.37, 5.36, 6.48], "color": "#8a8f98"}], "waggle": [{"name": "staggered", "dash": false, "values": [2.87, 3.21, 3.4, 3.73], "color": "#009E73"}, {"name": "together", "dash": true, "values": [2.87, 2.97, 3.08, 3.22], "color": "#009E73"}], "seacast": [{"name": "staggered", "dash": false, "values": [2.2, 3.44, 4.21, 4.94], "color": "#CC79A7"}, {"name": "together", "dash": true, "values": [3.84, 4.01, 4.17, 4.4], "color": "#CC79A7"}]};
 const stopt = { ymin: 0, ymax: 8, ystep: 2, xlabel: 'proofs per committee held' };
@@ -755,8 +819,11 @@ lines('c-st-ap', ['1', '2', '3', '4'], st.announce_pull, stopt);
 lines('c-st-gs', ['1', '2', '3', '4'], st.gossipsub, stopt);
 lines('c-st-wg', ['1', '2', '3', '4'], st.waggle, stopt);
 lines('c-st-sc', ['1', '2', '3', '4'], st.seacast, stopt);
+const wpopt = { ymin: 0, ymax: 6, ystep: 2, xlabel: 'proofs per committee held' };
+lines('c-wp', ['1', '2', '3', '4'], [{"name": "req.-resp.", "color": "#E69F00", "dash": false, "values": [2.46, 3.07, 3.73, 4.65]}, {"name": "Waggle", "color": "#56B4E9", "dash": false, "values": [1.93, 2.56, 3.12, 3.98]}], wpopt);
+lines('c-wp1', ['1', '2', '3', '4'], [{"name": "req.-resp.", "color": "#E69F00", "dash": false, "values": [3.59, 4.08, 4.67, 5.38]}, {"name": "Waggle", "color": "#56B4E9", "dash": false, "values": [2.96, 3.55, 4.13, 4.98]}], wpopt);
 
-hbar('c-ratio', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 6.69, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 5.53, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 8.79, "color": "#0072B2"}, {"label": "SEACAST on Waggle", "value": 2.79, "color": "#CC79A7"}, {"label": "pieces on Waggle", "value": 1.85, "color": "#009E73"}, {"label": "announce and pull", "value": 1.02, "color": "#E69F00"}], { fmt: two, max: 9.2, labelW: 300 });
+hbar('c-ratio', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 6.69, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 5.53, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 8.79, "color": "#0072B2"}, {"label": "SEACAST on Waggle", "value": 2.79, "color": "#CC79A7"}, {"label": "WOOF", "value": 1.85, "color": "#009E73"}, {"label": "announce and pull", "value": 1.02, "color": "#E69F00"}], { fmt: two, max: 9.2, labelW: 300 });
 
 vstack('c-vph', [{"bin": "0", "super": 35, "regular": 2130}, {"bin": "1", "super": 74, "regular": 693}, {"bin": "2–3", "super": 146, "regular": 211}, {"bin": "4–7", "super": 114, "regular": 8}, {"bin": "8–15", "super": 72, "regular": 0}, {"bin": "16–31", "super": 68, "regular": 0}, {"bin": "32–63", "super": 54, "regular": 0}, {"bin": "64–127", "super": 47, "regular": 0}, {"bin": "128–255", "super": 31, "regular": 0}, {"bin": "256–511", "super": 18, "regular": 0}, {"bin": "512–1023", "super": 12, "regular": 0}]);
 countries('c-ctry', [{"name": "United States", "super": 259, "regular": 1089, "validators": 9327}, {"name": "Germany", "super": 91, "regular": 496, "validators": 4040}, {"name": "Finland", "super": 44, "regular": 212, "validators": 2588}, {"name": "France", "super": 41, "regular": 208, "validators": 3222}, {"name": "Canada", "super": 34, "regular": 167, "validators": 1940}, {"name": "Singapore", "super": 31, "regular": 144, "validators": 607}, {"name": "United Kingdom", "super": 43, "regular": 123, "validators": 3179}, {"name": "Netherlands", "super": 28, "regular": 117, "validators": 1320}, {"name": "Japan", "super": 36, "regular": 91, "validators": 2579}, {"name": "South Korea", "super": 12, "regular": 68, "validators": 892}, {"name": "Hong Kong", "super": 6, "regular": 67, "validators": 212}, {"name": "Austria", "super": 13, "regular": 55, "validators": 616}, {"name": "Switzerland", "super": 10, "regular": 56, "validators": 1008}, {"name": "China", "super": 9, "regular": 56, "validators": 207}, {"name": "Australia", "super": 9, "regular": 54, "validators": 967}, {"name": "Ireland", "super": 5, "regular": 39, "validators": 64}]);
