@@ -6,9 +6,10 @@
 //! (we receive on it) and the peer's to us (we write to it). A host that holds a proof
 //! announces it to every joined peer, and to every peer that joins later. A host that
 //! hears of a proof it lacks fetches it from one announcer at a time, in the order of
-//! `Pulls`. A fetch with no proof back within `FETCH_TIMEOUT` moves on to the next
-//! announcer without cancelling the first: whichever copy arrives first completes the
-//! proof and later copies are counted as duplicates. Proofs carry no signature check,
+//! `Pulls`. A fetch with no proof back within `FETCH_TIMEOUT` (10 s, as on the
+//! request-response arm) moves on to the next announcer without cancelling the
+//! first: whichever copy arrives first completes the proof and later copies are
+//! counted as duplicates. Proofs carry no signature check,
 //! as on the request-response arm; only their length is checked.
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -26,8 +27,9 @@ use super::subnet_proof_run::codec;
 use super::subnet_proofs::{ProofKey, Pulls};
 use crate::network::swarm::peer_id_for;
 
-/// How long a fetch waits for the proof before the next announcer is asked.
-pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a fetch waits for the proof before the next announcer is asked. The
+/// request-response arm uses it as its request timeout, so both arms retry alike.
+pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages queued to one peer: up to every announce of a round can wait behind a proof.
 pub(crate) const SEND_QUEUE: usize = 1024;
 /// Bytes beyond the proof in the largest message: key, kind and protobuf framing.

@@ -18,7 +18,7 @@ use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 use super::seacast::Seacast;
 use super::subnet_proof_seacast::ProofSeacast;
 use super::subnet_proof_waggle::{ProofWaggle, DRIVE_INTERVAL};
-use super::subnet_proof_waggle_pull::{ProofWagglePull, SEND_QUEUE};
+use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
 use super::subnet_proofs::{
     pieces, sign_commitment, Admission, Assembly, Piece, ProofKey, Pulls,
     COMMITMENT_SIGNATURE_BYTES,
@@ -539,7 +539,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             StreamProtocol::new("/leansim/subnet-proof-bench/1"),
             rr::ProtocolSupport::Full,
         )],
-        rr::Config::default().with_request_timeout(Duration::from_secs(10)),
+        rr::Config::default().with_request_timeout(FETCH_TIMEOUT),
     );
     let mut swarm = SwarmBuilder::with_existing_identity(key)
         .with_tokio()
