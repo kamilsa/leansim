@@ -1,7 +1,7 @@
 #!/bin/bash
 # Two proof rounds a 12 s slot apart (releases at 6 s and 18 s) on the 3,713-host
-# 32k-mix map, every strategy of the proof propagation report plus SEACAST.
-# 200 kB proofs, 64 pieces (SEACAST: 64 data + 64 parity chunks), 40 s runs.
+# 32k-mix map, every strategy of the proof propagation report.
+# 200 kB proofs, 64 pieces, 40 s runs.
 # Sequential cases on logical CPUs 0-23; another user's Shadow holds 48-95.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,13 +17,13 @@ for lead in 500 0; do
   rm -rf $OUT/smoke-lead$lead
   python3 scripts/subnet-proof-campaign.py $OUT/smoke-lead$lead --nodes 16 --subnets 4 --copies 2 --seeds 42 --dials 3 \
     --proof-bytes 32768 --chunks 16 --seconds 30 --parallelism 4 --commitment-lead-ms $lead "${TIMING[@]}" \
-    --modes announce_pull gossipsub eip8411 waggle seacast --native-binary target/release/leansim > $OUT/smoke-lead$lead.log 2>&1
+    --modes announce_pull gossipsub eip8411 waggle --native-binary target/release/leansim > $OUT/smoke-lead$lead.log 2>&1
 done
 python3 - <<'PY'
 import json
 runs = {lead: json.load(open(f"output-two-slots/smoke-lead{lead}/comparison.json")) for lead in (500, 0)}
 for lead, rows in runs.items():
-    assert len(rows) == 5, rows
+    assert len(rows) == 4, rows
     for row in rows:
         assert "Shadow completed successfully" in open(row["directory"] + "/shadow.log").read()[-4000:], row["mode"]
         assert len(row["rounds"]) == 2 and [r["release_ms"] for r in row["rounds"]] == [6000, 18000], row["mode"]
@@ -42,7 +42,6 @@ COMMON=(--network-config mixed-network.toml --subnets 16 --seeds 42 43 --proof-b
         --commitment-lead-ms 500 --seconds 40 --parallelism 24 --native-binary target/release/leansim "${TIMING[@]}")
 run() { local name=$1; shift; date -u +"$name start %FT%TZ"; python3 scripts/subnet-proof-campaign.py $OUT/$name "${COMMON[@]}" "$@"; }
 run waggle --modes waggle --copies 1 2 4
-run seacast --modes seacast --copies 1 2 4
 run announce-pull --modes announce_pull --copies 1 2 4
 run gossipsub-m8 --modes gossipsub --copies 1 2 4
 run gossipsub-m4 --modes gossipsub --copies 4 --gossip-mesh 3 4 6
