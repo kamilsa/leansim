@@ -1,0 +1,161 @@
+{
+ "source": "leansim-two-slots/output-two-slots/waggle/copies4-seed{42,43}-waggle on p2psims (section 4 WOOF runs, binary fdbd667e), held_k computed by scripts/subnet-proof-campaign.py held_k from the host logs",
+ "rows": [
+  {
+   "seed": 42,
+   "slot": 1,
+   "mb": 23.220372975491518,
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2659,
+     "p95_ms": 3105,
+     "p95_from_kth_release_ms": 3105,
+     "last_ms": 3640
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2753,
+     "p95_ms": 3200,
+     "p95_from_kth_release_ms": 3200,
+     "last_ms": 3710
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2859,
+     "p95_ms": 3297,
+     "p95_from_kth_release_ms": 3297,
+     "last_ms": 3833
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 3012,
+     "p95_ms": 3458,
+     "p95_from_kth_release_ms": 3458,
+     "last_ms": 4031
+    }
+   }
+  },
+  {
+   "seed": 42,
+   "slot": 2,
+   "mb": 23.74388065715055,
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2433,
+     "p95_ms": 2870,
+     "p95_from_kth_release_ms": 2870,
+     "last_ms": 3375
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2526,
+     "p95_ms": 2965,
+     "p95_from_kth_release_ms": 2965,
+     "last_ms": 3516
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2615,
+     "p95_ms": 3072,
+     "p95_from_kth_release_ms": 3072,
+     "last_ms": 3576
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2738,
+     "p95_ms": 3228,
+     "p95_from_kth_release_ms": 3228,
+     "last_ms": 3849
+    }
+   }
+  },
+  {
+   "seed": 43,
+   "slot": 1,
+   "mb": 23.118057650148128,
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2658,
+     "p95_ms": 3095,
+     "p95_from_kth_release_ms": 3095,
+     "last_ms": 3696
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2749,
+     "p95_ms": 3183,
+     "p95_from_kth_release_ms": 3183,
+     "last_ms": 3724
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2851,
+     "p95_ms": 3296,
+     "p95_from_kth_release_ms": 3296,
+     "last_ms": 3826
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 3005,
+     "p95_ms": 3436,
+     "p95_from_kth_release_ms": 3436,
+     "last_ms": 3972
+    }
+   }
+  },
+  {
+   "seed": 43,
+   "slot": 2,
+   "mb": 23.678959694586585,
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2441,
+     "p95_ms": 2879,
+     "p95_from_kth_release_ms": 2879,
+     "last_ms": 3452
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2532,
+     "p95_ms": 2958,
+     "p95_from_kth_release_ms": 2958,
+     "last_ms": 3570
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2622,
+     "p95_ms": 3066,
+     "p95_from_kth_release_ms": 3066,
+     "last_ms": 3646
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 2752,
+     "p95_ms": 3222,
+     "p95_from_kth_release_ms": 3222,
+     "last_ms": 3804
+    }
+   }
+  }
+ ]
+}

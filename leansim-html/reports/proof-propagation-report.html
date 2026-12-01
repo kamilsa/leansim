@@ -110,7 +110,8 @@ spec does</b> (section 5), got the first proof of every committee to 95% of host
 for WOOF and 0.41 s later for announce and pull; all four proofs took
 0.50 to 0.73 s longer. <b>Running announce and pull on Waggle</b> instead of a request-response stream per
 message (section 6) got the first proof to 95% of hosts 0.53 s sooner and all four 0.68 s sooner,
-with 2.1% fewer bytes.</p>
+with 2.1% fewer bytes, and 0.31 and 0.54 s sooner with all four producers releasing
+together. Against WOOF it was ahead for one to three proofs per committee and behind for all four.</p>
 <div class="tiles">
   <div class="tile"><div class="big">3.15 <span>→</span> 2.05 s</div><div class="what">95% of hosts hold a proof for every committee: whole proof → announce and pull</div></div>
   <div class="tile"><div class="big">2.87 s</div><div class="what">the same for WOOF, with every host ready by 4 s</div></div>
@@ -550,10 +551,12 @@ proof back after 10 s goes to the next announcer, as on request-response.</li>
 on request-response (negotiate and announce, negotiate and request, then the reply) and about 1.5 on Waggle. We did not
 log hops, so this is our reading of the code, not a measurement. One topic also means that the proofs a host sends to
 one peer go out one after another on one stream, where request-response sends each on its own stream.</li>
-<li><b>Same runs as section 5.</b> The staggered schedule, four producers per committee, seeds 42 and 43. The
-request-response rows are section 5's staggered announce-and-pull runs: rerun with this binary, they matched host for
-host. Both arms delivered every proof to every host in both slots.</li>
+<li><b>Two schedules.</b> Four producers per committee, seeds 42 and 43. <i>Staggered</i> is section 5's: position
+<i>p</i> broadcasts 7.2&nbsp;+&nbsp;0.6<i>p</i> s into the slot, slot 2 starting at 15 s. <i>Together</i> is section
+4's: all four producers at 6 s and 18 s. Rerun with this binary, the request-response arm matched section 5's and
+section 4's announce-and-pull runs host for host. Both arms delivered every proof to every host in every run.</li>
 </ul>
+<h3 id="waggle-pull-staggered">Staggered</h3>
 <div class="two">
 <figure><p class="chart-title">Slot 2</p><div id="c-wp"></div></figure>
 <figure><p class="chart-title">Slot 1</p><div id="c-wp1"></div></figure>
@@ -589,6 +592,53 @@ connections.</li>
 <p class="small">The gain comes from the stream setup, the missing acknowledgements and the different stream
 scheduling together; these runs do not separate them. Setting libp2p's lazy negotiation (<code>V1Lazy</code>) on
 request-response would remove the negotiation round trips alone and is not tested here.</p>
+
+<h3 id="waggle-pull-together">All four together</h3>
+<p>Here all four producers of a committee broadcast at the same instant, 6 s into the run and again at 18 s, as in
+section 4. Times are from that instant. WOOF's rows are section 4's runs on the same hosts, connections and producers;
+section 4 gave only its first proof, and the others come from the same host logs.</p>
+<div class="two">
+<figure><p class="chart-title">Slot 2 (18 s)</p><div id="c-wpt"></div></figure>
+<figure><p class="chart-title">Slot 1 (6 s)</p><div id="c-wpt1"></div></figure>
+</div>
+<div class="legend"><span><i style="background:#E69F00"></i>announce and pull, request-response</span><span><i style="background:#56B4E9"></i>announce and pull, Waggle</span><span><i style="background:#009E73"></i>WOOF</span></div>
+<p class="small">Seconds from the broadcast until 95% of hosts hold <i>k</i> proofs of every committee, mean of two
+seeds. Only slot 2 is in the table.</p>
+<div class="scroll"><table><tr><th>Slot 2 (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
+<tr><td>Request-response, 95th-percentile host</td><td>2.03 / 2.07</td><td>2.45 / 2.48</td><td>3.07 / 3.06</td><td>4.24 / 3.66</td><td>13.1 / 13.1</td></tr>
+<tr><td>Waggle, 95th-percentile host</td><td>1.72 / 1.77</td><td>2.17 / 2.19</td><td>2.64 / 2.66</td><td>3.48 / 3.34</td><td>12.8 / 12.8</td></tr>
+<tr><td>WOOF, 95th-percentile host</td><td>2.87 / 2.88</td><td>2.96 / 2.96</td><td>3.07 / 3.07</td><td>3.23 / 3.22</td><td>23.7 / 23.7</td></tr>
+<tr><td>Request-response, last host</td><td>4.44 / 2.94</td><td>4.53 / 3.87</td><td>6.50 / 5.98</td><td>7.11 / 7.57</td><td>–</td></tr>
+<tr><td>Waggle, last host</td><td>3.95 / 3.24</td><td>4.18 / 4.14</td><td>4.86 / 5.07</td><td>6.84 / 7.59</td><td>–</td></tr>
+<tr><td>WOOF, last host</td><td>3.38 / 3.45</td><td>3.52 / 3.57</td><td>3.58 / 3.65</td><td>3.85 / 3.80</td><td>–</td></tr>
+</table></div>
+<p class="small">Seed 42 / seed 43, seconds from the broadcast at 18 s.</p>
+<div class="finding"><b>Released together, Waggle was still ahead of request-response at every <i>k</i></b>, in both
+seeds and slots, by 0.31 s for the first proof and 0.54 s for all four in slot 2, less than
+with the staggered schedule. It again sent 2.1% fewer bytes, and again no request timed out and no proof
+arrived twice.</div>
+<ul>
+<li><b>The last host</b> for all four proofs had no clear winner: 7.11 / 7.57 s on request-response against
+6.84 / 7.59 s on Waggle.</li>
+<li><b>Slot 1 gained more</b>: 0.54 s for the first proof and 0.83 s for all four.</li>
+</ul>
+<div class="finding note"><b>Against WOOF, announce and pull on Waggle won the first three proofs and lost the
+fourth.</b> In slot 2 its 95th-percentile host held one proof of every committee 1.13 s sooner and all four
+0.19 s later. WOOF's last host held all four after 3.85 / 3.80 s, announce and pull's
+after 6.84 / 7.59 s. Announce and pull sent 46% fewer bytes.</div>
+<ul>
+<li><b>The median host</b> was ahead on announce and pull at every <i>k</i>, by 1.30 s for one
+proof and 0.35 s for four.</li>
+<li><b>In slot 1</b> announce and pull was ahead only for the first proof, and 1.25 s behind for all
+four.</li>
+<li><b>WOOF needs little more time for four proofs than for one</b> (0.35 s at the 95th percentile): it
+moves the pieces of all 64 proofs at once. Announce and pull moves each proof whole, one per request. That is our
+reading, not a measurement.</li>
+<li><b>Staggered, the order was the same</b>: announce and pull on Waggle ahead of WOOF for one to three proofs and
+behind for all four, in both seeds (section 5 has WOOF's staggered numbers).</li>
+</ul>
+<p class="small">WOOF ran on the binary of section 4 (<code>fdbd667ee63d5e6b…</code>), the two announce-and-pull arms
+on this section's; the hosts, links, connections, producers and release times are the same.</p>
 
 <h2 id="bytes">7. How many bytes each strategy sends</h2>
 <figure>
@@ -709,10 +759,12 @@ announce-and-pull run of seed 42 host for host, in both rounds. Two runs at a ti
 <p>Section 6 runs on branch <code>feature/waggle-announce-pull</code> with binary <code>d9655fa594393f51…</code>, which
 adds the mode <code>announce_pull_waggle</code> (<code>src/node/subnet_proof_waggle_pull.rs</code>): one Waggle topic,
 messages of up to the proof plus 1 KiB, up to 1,024 messages queued per peer, and the 10 s request timeout of the
-request-response arm. Settings as for section 5's staggered runs, <code>--modes announce_pull announce_pull_waggle</code>.
+request-response arm. Settings as for section 5's staggered runs, <code>--modes announce_pull announce_pull_waggle</code>; for the
+runs with all four together, <code>--release-ms 6000 --aggregator-delay-ms 0</code>.
 Its host logs also count requests, proofs sent, timeouts and duplicate proofs. A 16-host smoke run passed first. One run
 per seed, each on 24 logical CPUs. This section is generated by <code>build/section6.py</code> from
-<code>build/waggle-pull-rows.json</code>.</p>
+<code>build/waggle-pull-rows.json</code>, <code>build/together-rows.json</code> and
+<code>build/woof-together-rows.json</code>.</p>
 
 </main>
 <script>
@@ -822,6 +874,8 @@ lines('c-st-sc', ['1', '2', '3', '4'], st.seacast, stopt);
 const wpopt = { ymin: 0, ymax: 6, ystep: 2, xlabel: 'proofs per committee held' };
 lines('c-wp', ['1', '2', '3', '4'], [{"name": "req.-resp.", "color": "#E69F00", "dash": false, "values": [2.46, 3.07, 3.73, 4.65]}, {"name": "Waggle", "color": "#56B4E9", "dash": false, "values": [1.93, 2.56, 3.12, 3.98]}], wpopt);
 lines('c-wp1', ['1', '2', '3', '4'], [{"name": "req.-resp.", "color": "#E69F00", "dash": false, "values": [3.59, 4.08, 4.67, 5.38]}, {"name": "Waggle", "color": "#56B4E9", "dash": false, "values": [2.96, 3.55, 4.13, 4.98]}], wpopt);
+lines('c-wpt', ['1', '2', '3', '4'], [{"name": "", "color": "#E69F00", "dash": false, "values": [2.05, 2.46, 3.06, 3.95]}, {"name": "", "color": "#56B4E9", "dash": false, "values": [1.75, 2.18, 2.65, 3.41]}, {"name": "", "color": "#009E73", "dash": false, "values": [2.87, 2.96, 3.07, 3.23]}], wpopt);
+lines('c-wpt1', ['1', '2', '3', '4'], [{"name": "", "color": "#E69F00", "dash": false, "values": [3.28, 3.79, 4.64, 5.52]}, {"name": "", "color": "#56B4E9", "dash": false, "values": [2.73, 3.25, 3.96, 4.7]}, {"name": "", "color": "#009E73", "dash": false, "values": [3.1, 3.19, 3.3, 3.45]}], wpopt);
 
 hbar('c-ratio', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 6.69, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 5.53, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 8.79, "color": "#0072B2"}, {"label": "SEACAST on Waggle", "value": 2.79, "color": "#CC79A7"}, {"label": "WOOF", "value": 1.85, "color": "#009E73"}, {"label": "announce and pull", "value": 1.02, "color": "#E69F00"}], { fmt: two, max: 9.2, labelW: 300 });
 
