@@ -26,6 +26,10 @@ futures = "0.3"
 bytes = "1.0"
 zero-copy-write = { path = "patch/zero-copy-write" }
 waggle = { path = "patch/waggle" }
+seacast-codec = { git = "https://github.com/gattaca-com/seacast-rs", rev = "62209a011f77a833a5615893985b2937e8a1613e" }
+seacast-core = { git = "https://github.com/gattaca-com/seacast-rs", rev = "62209a011f77a833a5615893985b2937e8a1613e" }
+seacast-gossipsub = { git = "https://github.com/gattaca-com/seacast-rs", rev = "62209a011f77a833a5615893985b2937e8a1613e" }
+seacast-waggle = { git = "https://github.com/gattaca-com/seacast-rs", rev = "62209a011f77a833a5615893985b2937e8a1613e" }
 
 [patch.crates-io]
 quinn-udp = { path = "patch/quinn-udp" }

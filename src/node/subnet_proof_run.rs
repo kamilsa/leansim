@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
+use super::seacast::Seacast;
+use super::subnet_proof_seacast::ProofSeacast;
 use super::subnet_proof_waggle::{ProofWaggle, DRIVE_INTERVAL};
 use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
 use super::subnet_proofs::{
@@ -31,6 +33,10 @@ pub enum Mode {
     Gossipsub,
     Eip8411,
     Waggle,
+    /// SEACAST (gattaca-com/seacast-rs) on its Waggle binding: the proof cut at 16 KiB
+    /// and Reed–Solomon coded at rate 1/2, any half of its chunks rebuild it. `chunks`
+    /// is not used.
+    Seacast,
     /// Announce and pull of the whole proof as frames on one Waggle topic, instead of a
     /// request-response stream (and its protocol negotiation) per message.
     AnnouncePullWaggle,
@@ -46,6 +52,10 @@ pub struct Settings {
     commitment_lead_ms: u64,
     chunks: usize,
     producers: Vec<ProofKey>,
+    /// Hosts whose uplink is at least 500 Mbit/s (SEACAST's fast class, card 17; at
+    /// 1 Gbit/s also striping, card 13). Only the SEACAST arm reads it.
+    #[serde(default)]
+    fast_hosts: Vec<u32>,
     /// Proof rounds: the same producers release new proofs every `slot_ms`, round `r`
     /// at `release_ms + r * slot_ms`. Round `r` names its proofs `subnet + r * ROUND_SUBNETS`,
     /// so each round's proofs are new objects with their own data and root.
@@ -145,9 +155,19 @@ fn release_schedule(settings: &Settings, node_id: u32) -> BTreeSet<(u64, ProofKe
 /// between two of these.
 fn counters(run: &Run<'_>) -> Result<serde_json::Value> {
     let bytes = zero_copy_write::stats();
-    let signatures = run.waggle.as_ref().map_or([0; 2], ProofWaggle::signatures);
+    let mut signatures = run.waggle.as_ref().map_or([0; 2], ProofWaggle::signatures);
+    let mut seacast_stats = serde_json::Value::Null;
+    if let Some(seacast) = &run.seacast {
+        let stats = seacast.stats();
+        signatures = [
+            stats.pushes + stats.answers - stats.headers_sent,
+            stats.headers_sent,
+        ];
+        seacast_stats = serde_json::to_value(&stats)?;
+        seacast_stats["mesh_at_end"] = seacast.mesh_size().into();
+    }
     let mut out = serde_json::json!({"bytes": bytes.shared_bytes + bytes.copied_bytes,
-        "chunks_unsigned": signatures[0], "chunks_signed": signatures[1]});
+        "chunks_unsigned": signatures[0], "chunks_signed": signatures[1], "seacast": seacast_stats});
     // Only the Waggle announce-and-pull arm writes this key, so other arms' output is unchanged.
     if let Some(pull) = &run.waggle_pull {
         out["waggle_pull"] = serde_json::to_value(&pull.stats)?;
@@ -155,13 +175,21 @@ fn counters(run: &Run<'_>) -> Result<serde_json::Value> {
     Ok(out)
 }
 
-/// `after - before` for counters, nested objects included.
+/// `after - before` for counters; gauges (mesh sizes) keep their `after` value.
 fn difference(after: &serde_json::Value, before: &serde_json::Value) -> serde_json::Value {
+    // `links_refused` too: a link is refused at start, before any round's count begins.
+    const GAUGES: [&str; 4] = [
+        "max_mesh",
+        "min_mesh_at_release",
+        "mesh_at_end",
+        "links_refused",
+    ];
     match (after, before) {
         (serde_json::Value::Object(a), serde_json::Value::Object(b)) => a
             .iter()
             .map(|(k, v)| {
                 let d = match (v, b.get(k)) {
+                    _ if GAUGES.contains(&k.as_str()) => v.clone(),
                     (serde_json::Value::Number(x), Some(serde_json::Value::Number(y))) => {
                         match (x.as_u64(), y.as_u64()) {
                             (Some(x), Some(y)) => {
@@ -233,6 +261,7 @@ struct Run<'a> {
     allowed: BTreeMap<ProofKey, PeerId>,
     keys: BTreeMap<ProofKey, PublicKey>,
     waggle: Option<ProofWaggle>,
+    seacast: Option<ProofSeacast>,
     waggle_pull: Option<ProofWagglePull>,
 }
 
@@ -459,7 +488,28 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
     let key = node_keypair(cfg.node_id);
     let waggle_topic = format!("/leansim/{}/subnet-proof-waggle/1", experiment.run_id).into_bytes();
     let roster: Vec<ProofKey> = settings.roster().into_iter().map(|(_, key)| key).collect();
-    let uses_waggle = matches!(settings.mode, Mode::Waggle | Mode::AnnouncePullWaggle);
+    let seacast = (settings.mode == Mode::Seacast).then(|| {
+        let fast = settings.fast_hosts.contains(&cfg.node_id);
+        ProofSeacast::new(
+            Seacast::new(
+                cfg.node_id,
+                experiment.geo_seed,
+                settings.chunks,
+                experiment.aggregate_proof_bytes,
+                if fast {
+                    1000
+                } else {
+                    experiment.network_defaults.uplink_mbps
+                },
+                roster.iter().copied(),
+            ),
+            waggle_topic.clone(),
+        )
+    });
+    let uses_waggle = matches!(
+        settings.mode,
+        Mode::Waggle | Mode::Seacast | Mode::AnnouncePullWaggle
+    );
     let waggle = uses_waggle.then(|| {
         let config = waggle::config::Config::default()
             .set_max_topic_subscription(1)
@@ -476,11 +526,12 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                     ),
             );
         }
-        waggle::behaviour::Behaviour::new(config.set_max_protobuf_size(
+        waggle::behaviour::Behaviour::new(config.set_max_protobuf_size(seacast.as_ref().map_or(
             experiment.aggregate_proof_bytes.div_ceil(settings.chunks)
                 + COMMITMENT_SIGNATURE_BYTES
                 + 1024,
-        ))
+            ProofSeacast::max_message_bytes,
+        )))
     });
     // LeanSim signs all pubsub messages at the transport layer. At the application layer
     // a piece is accepted only if its Merkle path leads to a root its producer signed. On
@@ -536,6 +587,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                 roster.iter().copied(),
             )
         }),
+        seacast,
         waggle_pull: (settings.mode == Mode::AnnouncePullWaggle).then(|| {
             ProofWagglePull::new(
                 cfg.node_id,
@@ -603,6 +655,10 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                             run.waggle.as_mut().expect("Waggle mode").release(key, root, chunks)?;
                             run.complete(key);
                         }
+                        Mode::Seacast => {
+                            run.seacast.as_mut().expect("SEACAST mode").release(key, &prepare(key, experiment))?;
+                            run.complete(key);
+                        }
                         Mode::AnnouncePullWaggle => {
                             run.waggle_pull.as_mut().expect("Waggle announce-and-pull mode").release(key, prepare(key, experiment))?;
                             run.complete(key);
@@ -613,14 +669,18 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             _ = drive.tick(), if waggle_proofs => {
                 run.waggle.as_mut().expect("Waggle mode").drive();
             }
+            _ = sleep_until(run.seacast.as_ref().and_then(ProofSeacast::next_due).unwrap_or_else(|| Instant::now() + Duration::from_secs(3600))), if run.seacast.is_some() => {
+                run.seacast.as_mut().expect("SEACAST mode").drive();
+            }
             _ = sleep_until(run.waggle_pull.as_ref().and_then(ProofWagglePull::next_due).unwrap_or_else(|| Instant::now() + Duration::from_secs(3600))), if run.waggle_pull.is_some() => {
                 run.waggle_pull.as_mut().expect("Waggle announce-and-pull mode").drive();
             }
             Ok(event) = async { waggle_rx.as_ref().expect("Waggle mode").recv().await }, if waggle_rx.is_some() => {
-                let done = match (&mut run.waggle, &mut run.waggle_pull) {
-                    (Some(w), _) => w.on_topic(event),
-                    (None, Some(p)) => p.on_topic(event),
-                    (None, None) => None,
+                let done = match (&mut run.waggle, &mut run.seacast, &mut run.waggle_pull) {
+                    (Some(w), _, _) => w.on_topic(event),
+                    (None, Some(s), _) => s.on_topic(event),
+                    (None, None, Some(p)) => p.on_topic(event),
+                    (None, None, None) => None,
                 };
                 if let Some(key) = done {
                     run.complete(key);
@@ -638,6 +698,9 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                     if let Some(waggle) = &mut run.waggle {
                         waggle.disconnected(peer_id, connection_id);
                     }
+                    if let Some(seacast) = &mut run.seacast {
+                        seacast.disconnected(peer_id, connection_id);
+                    }
                     if let Some(pull) = &mut run.waggle_pull {
                         pull.disconnected(peer_id, connection_id);
                     }
@@ -645,6 +708,8 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                 SwarmEvent::Behaviour(BehaviourEvent::Waggle(event)) => {
                     if let Some(waggle) = &mut run.waggle {
                         waggle.on_behaviour(event);
+                    } else if let Some(seacast) = &mut run.seacast {
+                        seacast.on_behaviour(event);
                     } else if let Some(pull) = &mut run.waggle_pull {
                         pull.on_behaviour(event);
                     }
@@ -662,10 +727,11 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
         "measurement never started"
     );
     snapshots.push(counters(&run)?);
-    let pending = match (&run.waggle, &run.waggle_pull) {
-        (Some(waggle), _) => waggle.pending(),
-        (None, Some(pull)) => pull.pending(),
-        (None, None) => run.pending.len(),
+    let pending = match (&run.waggle, &run.seacast, &run.waggle_pull) {
+        (Some(waggle), _, _) => waggle.pending(),
+        (None, Some(seacast), _) => seacast.pending(),
+        (None, None, Some(pull)) => pull.pending(),
+        (None, None, None) => run.pending.len(),
     };
     // Round r's traffic runs from its mark to the next round's, the last to the end.
     for (round, pair) in snapshots.windows(2).enumerate() {
@@ -695,6 +761,7 @@ mod tests {
             Mode::Gossipsub,
             Mode::Eip8411,
             Mode::Waggle,
+            Mode::Seacast,
             Mode::AnnouncePullWaggle,
         ] {
             let settings = Settings {
@@ -704,6 +771,7 @@ mod tests {
                 commitment_lead_ms: 500,
                 chunks: 64,
                 producers: vec![key],
+                fast_hosts: Vec::new(),
                 rounds: 1,
                 slot_ms: 0,
                 aggregator_delay_ms: 0,
@@ -783,13 +851,13 @@ mod tests {
     #[test]
     fn a_round_counts_only_its_own_traffic() {
         let before = serde_json::json!({"bytes": 100, "chunks_signed": 3,
-            "waggle_pull": {"fetches_sent": 10, "proofs_sent": 9}});
+            "seacast": {"pushes": 10, "max_mesh": 9, "min_mesh_at_release": 6}});
         let after = serde_json::json!({"bytes": 250, "chunks_signed": 5,
-            "waggle_pull": {"fetches_sent": 40, "proofs_sent": 30}});
+            "seacast": {"pushes": 40, "max_mesh": 11, "min_mesh_at_release": 7}});
         assert_eq!(
             difference(&after, &before),
             serde_json::json!({"bytes": 150, "chunks_signed": 2,
-                "waggle_pull": {"fetches_sent": 30, "proofs_sent": 21}})
+                "seacast": {"pushes": 30, "max_mesh": 11, "min_mesh_at_release": 7}})
         );
     }
 }
