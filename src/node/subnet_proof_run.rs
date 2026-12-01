@@ -70,6 +70,9 @@ pub struct Settings {
     /// WOOF only: per committee, request pieces only for the earliest unfinished proof.
     #[serde(default)]
     waggle_oldest_first: bool,
+    /// WOOF only: per committee, relays push on only pieces of the earliest unfinished proof.
+    #[serde(default)]
+    waggle_ordered_pushes: bool,
 }
 
 fn default_fanout() -> u8 {
@@ -562,6 +565,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_fanout(settings.waggle_fanout)
             .with_push_window(Duration::from_millis(settings.waggle_push_window_ms))
             .with_oldest_first(settings.waggle_oldest_first)
+            .with_ordered_pushes(settings.waggle_ordered_pushes)
         }),
         waggle_pull: (settings.mode == Mode::AnnouncePullWaggle).then(|| {
             ProofWagglePull::new(
@@ -743,6 +747,7 @@ mod tests {
                 waggle_fanout: DEFAULT_FANOUT,
                 waggle_push_window_ms: 250,
                 waggle_oldest_first: false,
+                waggle_ordered_pushes: false,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -783,7 +788,7 @@ mod tests {
         assert_eq!(old.roster(), vec![(0, key)]);
         assert_eq!(old.waggle_fanout, DEFAULT_FANOUT);
         assert_eq!(old.waggle_push_window_ms, 250);
-        assert!(!old.waggle_oldest_first);
+        assert!(!old.waggle_oldest_first && !old.waggle_ordered_pushes);
     }
 
     #[test]
