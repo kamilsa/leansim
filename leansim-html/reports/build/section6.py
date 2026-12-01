@@ -1,38 +1,27 @@
 #!/usr/bin/env python3
 """Add section 6 (announce and pull on Waggle) to the proof propagation report.
 
-Base: the report and data file as merged in 30024b3 (sections 1-8, section 5 staggered).
+Base: base-report.html and base-data.json beside this script (sections 1-5 and the later
+sections, WOOF named).
 Inputs, all audited on p2psims (feature/waggle-announce-pull, c513d26):
   waggle-pull-rows.json   staggered schedule, by collect-waggle-pull.py from output-waggle-pull
   together-rows.json      all four producers at 6 s / 18 s, by collect-together.py from
                           output-waggle-pull-together; request-response matched section 4 host for host
   woof-together-rows.json WOOF's held_k for section 4's runs (same hosts, links, connections, producers)
-Output: ../proof-propagation-report.html and ../proof-propagation-data.json, with the
-pieces-on-Waggle strategy named WOOF throughout (woof.py).
+Output: ../proof-propagation-report.html and ../proof-propagation-data.json.
 
 Every number in the new prose is computed here, and the claims it makes are asserted.
 Run from anywhere: python3 leansim-html/reports/build/section6.py
 """
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-from woof import rename_data, rename_html  # noqa: E402
 REPORTS = HERE.parent
-ROOT = REPORTS.parent.parent
-BASE = "30024b3"
 BINARY = "d9655fa594393f51dfa76b9fd7d6d99821232cb2a3c76c3da3341636e28073f6"
 HOSTS = 3713
 RR, WG = "announce_pull", "announce_pull_waggle"
 RR_COLOR, WG_COLOR = "#E69F00", "#56B4E9"
-
-
-def git_show(path):
-    return subprocess.run(["git", "show", f"{BASE}:{path}"], cwd=ROOT, check=True,
-                          capture_output=True, text=True).stdout
 
 
 def mean(xs):
@@ -102,7 +91,8 @@ def gain(kk, slot=2, key="p95_ms", sched="stagger", a=RR, b=WG):
 
 # The request-response arm is section 5's staggered announce-and-pull run (the audit compared
 # receivers files host for host); check the published numbers agree as well.
-data = json.loads(git_show("leansim-html/reports/proof-propagation-data.json"))
+data = json.loads((HERE / "base-data.json").read_text())
+BASE_HTML = (HERE / "base-report.html").read_text()
 s5 = {r["seed"]: r for r in data["staggered"]["rows"] if (r["strategy"], r["schedule"]) == ("announce_pull", "stagger")}
 for i, seed in enumerate((42, 43)):
     for kk in (1, 2, 3, 4):
@@ -127,7 +117,7 @@ last1, last4 = k(WG, 1, key="last_ms"), k(WG, 4, key="last_ms")
 assert all(w < r for w, r in zip(last4, k(RR, 4, key="last_ms")))
 assert last1[0] > k(RR, 1, key="last_ms")[0] and last1[1] < k(RR, 1, key="last_ms")[1]
 # Against section 5's staggered arms: the fastest first proof of every committee in both seeds,
-# while Waggle pieces stay ahead for all four.
+# while WOOF stays ahead for all four.
 others = [r for r in data["staggered"]["rows"] if r["schedule"] == "stagger"]
 for i, seed in enumerate((42, 43)):
     assert k(WG, 1)[i] < min(r["k1"]["p95"] for r in others if r["seed"] == seed)
@@ -253,7 +243,7 @@ arrived twice.</div>
 {pr(last4)} s); for the first proof it was later in seed 42 and sooner in seed 43.</li>
 <li><b>Slot 1 gained as well</b>: {s2(gain(1, 1))} s for the first proof and {s2(gain(4, 1))} s for all four.</li>
 <li><b>Against the other strategies of section 5</b>, staggered: announce and pull on Waggle had the fastest first proof
-of every committee in both seeds. Waggle pieces still got all four proofs to 95% of hosts sooner
+of every committee in both seeds. WOOF still got all four proofs to 95% of hosts sooner
 ({pr(pieces4)} s against {pr(k(WG, 4))} s for announce and pull on Waggle), at {pr(pieces_mb, f1)} MB per host
 against {pr(mb(WG), f1)} MB.</li>
 <li><b>Bytes.</b> Waggle sends no acknowledgements and no per-message protocol negotiation. A host announces every
@@ -314,16 +304,17 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-html = git_show("leansim-html/reports/proof-propagation-report.html")
+html = BASE_HTML
 html = replace_once(html, '<h2 id="bytes">6. How many bytes each strategy sends</h2>',
                     SECTION + '<h2 id="bytes">7. How many bytes each strategy sends</h2>')
 html = replace_once(html, '<h2 id="mesh">7. A smaller GossipSub mesh</h2>', '<h2 id="mesh">8. A smaller GossipSub mesh</h2>')
 html = replace_once(html, '<h2 id="conclusion">8. Conclusion</h2>', '<h2 id="conclusion">9. Conclusion</h2>')
 html = replace_once(
     html,
-    "<code>feature/seacast-proofs</code> and <code>feature/staggered-proofs</code> · updated 27 November 2026",
-    "<code>feature/seacast-proofs</code>, <code>feature/staggered-proofs</code> and "
-    "<code>feature/waggle-announce-pull</code> · updated 30 November 2026")
+    "leansim experiments at commit <code>80b5dbb</code> and on branch <code>feature/staggered-proofs</code> · "
+    "updated 27 November 2026",
+    "leansim experiments at commit <code>80b5dbb</code> and on branches <code>feature/staggered-proofs</code> and "
+    "<code>feature/waggle-announce-pull</code> · updated 1 December 2026")
 html = replace_once(
     html, "0.50 to 0.73 s longer.</p>",
     f"0.50 to 0.73 s longer. <b>Running announce and pull on Waggle</b> instead of a request-response stream per\n"
@@ -332,9 +323,9 @@ html = replace_once(
     f"together. Against WOOF it was ahead for one to three proofs per committee and behind for all four.</p>")
 html = replace_once(
     html, "<code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), "
-          "<code>waggle</code>, <code>seacast</code>",
+          "<code>waggle</code> (WOOF)</td>",
     "<code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), "
-    "<code>waggle</code>, <code>seacast</code>, <code>announce_pull_waggle</code> (section 6)")
+    "<code>waggle</code> (WOOF), <code>announce_pull_waggle</code> (section 6)</td>")
 html = replace_once(
     html, "Two runs at a time, each on 24 logical CPUs.</p>\n",
     f"""Two runs at a time, each on 24 logical CPUs.</p>
@@ -346,21 +337,21 @@ runs with all four together, <code>--release-ms 6000 --aggregator-delay-ms 0</co
 Its host logs also count requests, proofs sent, timeouts and duplicate proofs. A 16-host smoke run passed first. One run
 per seed, each on 24 logical CPUs. This section is generated by <code>build/section6.py</code> from
 <code>build/waggle-pull-rows.json</code>, <code>build/together-rows.json</code> and
-<code>build/woof-together-rows.json</code>.</p>
+<code>build/woof-together-rows.json</code>. Sections 1 to 5 come from <code>build/base-report.html</code> and
+<code>build/base-data.json</code>.</p>
 """)
 html = replace_once(
-    html, "lines('c-st-sc', ['1', '2', '3', '4'], st.seacast, stopt);\n",
-    "lines('c-st-sc', ['1', '2', '3', '4'], st.seacast, stopt);\n"
+    html, "lines('c-st-wg', ['1', '2', '3', '4'], st.waggle, stopt);\n",
+    "lines('c-st-wg', ['1', '2', '3', '4'], st.waggle, stopt);\n"
     "const wpopt = { ymin: 0, ymax: 6, ystep: 2, xlabel: 'proofs per committee held' };\n"
     f"lines('c-wp', ['1', '2', '3', '4'], {json.dumps(series(2))}, wpopt);\n"
     f"lines('c-wp1', ['1', '2', '3', '4'], {json.dumps(series(1))}, wpopt);\n"
     f"lines('c-wpt', ['1', '2', '3', '4'], {json.dumps(series(2, 'together', (RR, WG, WOOF)))}, wpopt);\n"
     f"lines('c-wpt1', ['1', '2', '3', '4'], {json.dumps(series(1, 'together', (RR, WG, WOOF)))}, wpopt);\n")
 # Earlier sections refer to the bytes and mesh sections only by anchor, never by number.
-assert "section 6" not in git_show("leansim-html/reports/proof-propagation-report.html")
-(REPORTS / "proof-propagation-report.html").write_text(rename_html(html))
+assert "section 6" not in BASE_HTML
+(REPORTS / "proof-propagation-report.html").write_text(html)
 
-rename_data(data)
 data["announce_pull_waggle"] = {
     "about": "Section 6: announce and pull over request-response and over one Waggle topic, under section 5's staggered "
              "schedule ('rows', seconds from position 0's broadcast) and with all four producers together at 6 s and "
