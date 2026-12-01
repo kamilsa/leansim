@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
-use super::subnet_proof_waggle::{ProofWaggle, DEFAULT_FANOUT, DRIVE_INTERVAL};
+use super::subnet_proof_waggle::{
+    ProofWaggle, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DRIVE_INTERVAL,
+};
 use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
 use super::subnet_proofs::{
     pieces, sign_commitment, Admission, Assembly, Piece, ProofKey, Pulls,
@@ -62,10 +64,17 @@ pub struct Settings {
     /// used the default.
     #[serde(default = "default_fanout")]
     waggle_fanout: u8,
+    /// WOOF only: how long a relay pushes after its first piece of a proof, in ms.
+    #[serde(default = "default_push_window_ms")]
+    waggle_push_window_ms: u64,
 }
 
 fn default_fanout() -> u8 {
     DEFAULT_FANOUT
+}
+
+fn default_push_window_ms() -> u64 {
+    u64::try_from(DEFAULT_PUSH_WINDOW.as_millis()).expect("small")
 }
 
 /// Subnet numbers of round `r` start at `r * ROUND_SUBNETS`.
@@ -548,6 +557,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                 roster.iter().copied(),
             )
             .with_fanout(settings.waggle_fanout)
+            .with_push_window(Duration::from_millis(settings.waggle_push_window_ms))
         }),
         waggle_pull: (settings.mode == Mode::AnnouncePullWaggle).then(|| {
             ProofWagglePull::new(
@@ -727,6 +737,7 @@ mod tests {
                 slot_ms: 0,
                 aggregator_delay_ms: 0,
                 waggle_fanout: DEFAULT_FANOUT,
+                waggle_push_window_ms: 250,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -766,6 +777,7 @@ mod tests {
         .unwrap();
         assert_eq!(old.roster(), vec![(0, key)]);
         assert_eq!(old.waggle_fanout, DEFAULT_FANOUT);
+        assert_eq!(old.waggle_push_window_ms, 250);
     }
 
     #[test]

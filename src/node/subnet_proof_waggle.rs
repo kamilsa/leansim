@@ -33,7 +33,9 @@ use crate::network::swarm::node_keypair;
 pub(crate) const DEFAULT_FANOUT: u8 = 2;
 /// Buckets of the per-piece send count: 0..=SENT_BUCKETS-2, then "that many or more".
 const SENT_BUCKETS: usize = 10;
-const PUSH_WINDOW: Duration = Duration::from_millis(250);
+/// How long after its first verified piece of a proof a relay keeps pushing, unless a
+/// run sets another value. The producer always pushes.
+pub(crate) const DEFAULT_PUSH_WINDOW: Duration = Duration::from_millis(250);
 const REQUEST_DELAY: Duration = Duration::from_millis(100);
 const ANNOUNCE_INTERVAL: Duration = Duration::from_millis(50);
 const QUEUE_RETRY: Duration = Duration::from_millis(100);
@@ -159,6 +161,7 @@ struct Proof {
     /// Requests this host sent for the proof's pieces.
     requests: u64,
     fanout: u8,
+    push_window: Duration,
     /// When this host first heard of the proof.
     registered: Instant,
     first_chunk: Option<Instant>,
@@ -181,6 +184,7 @@ impl Proof {
         now: Instant,
         producer: bool,
         fanout: u8,
+        push_window: Duration,
     ) -> Self {
         Self {
             key,
@@ -190,6 +194,7 @@ impl Proof {
             signatures: [0; 2],
             requests: 0,
             fanout,
+            push_window,
             registered: now,
             first_chunk: None,
             producer,
@@ -283,7 +288,10 @@ impl Proof {
 
     fn push(&mut self, senders: &Senders, mut indices: Vec<usize>, now: Instant, rng: &mut StdRng) {
         if self.first_chunk.is_none()
-            || (!self.producer && self.first_chunk.is_some_and(|at| now >= at + PUSH_WINDOW))
+            || (!self.producer
+                && self
+                    .first_chunk
+                    .is_some_and(|at| now >= at + self.push_window))
         {
             return;
         }
@@ -494,6 +502,8 @@ pub(crate) struct ProofWaggle {
     topic: Vec<u8>,
     /// Peers each piece is pushed to.
     fanout: u8,
+    /// How long a relay pushes after its first piece of a proof.
+    push_window: Duration,
     rng: StdRng,
     keypair: Keypair,
     /// Proofs this host accepts, with the key that must sign each commitment.
@@ -518,6 +528,7 @@ impl ProofWaggle {
             count,
             bytes,
             fanout: DEFAULT_FANOUT,
+            push_window: DEFAULT_PUSH_WINDOW,
             topic,
             rng: StdRng::seed_from_u64(seed ^ u64::from(node_id)),
             keypair: node_keypair(node_id),
@@ -538,10 +549,17 @@ impl ProofWaggle {
         self
     }
 
+    /// Relays push for `window` after their first piece of a proof instead of the default.
+    pub(crate) fn with_push_window(mut self, window: Duration) -> Self {
+        self.push_window = window;
+        self
+    }
+
     /// The proof for `key`, created when this host first hears of it.
     fn proof(&mut self, key: ProofKey) -> Option<&mut Proof> {
         let producer_key = self.roster.get(&key)?;
         let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
+        let window = self.push_window;
         Some(self.proofs.entry(key).or_insert_with(|| {
             Proof::new(
                 key,
@@ -550,6 +568,7 @@ impl ProofWaggle {
                 Instant::now(),
                 producer,
                 fanout,
+                window,
             )
         }))
     }
@@ -808,7 +827,15 @@ mod tests {
         };
         let (root, chunks) = pieces(key, b"abcd", 2);
         let now = Instant::now();
-        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false, DEFAULT_FANOUT);
+        let mut proof = Proof::new(
+            key,
+            node_keypair(2).public(),
+            2,
+            now,
+            false,
+            DEFAULT_FANOUT,
+            DEFAULT_PUSH_WINDOW,
+        );
         let peer = PeerId::random();
         let mut rng = StdRng::seed_from_u64(9);
         let senders = BTreeMap::new();
@@ -840,7 +867,15 @@ mod tests {
         let (root, chunks) = pieces(key, b"abcd", 2);
         let (other_root, other) = pieces(key, b"wxyz", 2);
         let now = Instant::now();
-        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false, DEFAULT_FANOUT);
+        let mut proof = Proof::new(
+            key,
+            node_keypair(2).public(),
+            2,
+            now,
+            false,
+            DEFAULT_FANOUT,
+            DEFAULT_PUSH_WINDOW,
+        );
         let peer = PeerId::random();
         let mut rng = StdRng::seed_from_u64(9);
         let senders = BTreeMap::new();
@@ -922,6 +957,57 @@ mod tests {
             assert_eq!(delivered, 4 * usize::from(fanout));
             // Proofs the filter leaves out are not counted.
             assert_eq!(waggle.push_stats(|_| false).pushes, 0);
+        }
+    }
+
+    #[test]
+    fn a_relay_pushes_only_within_its_push_window() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (root, chunks) = pieces(key, &[7; 64], 4);
+        let peer = PeerId::random();
+        let now = Instant::now();
+        for (window_ms, late_ms, pushed) in [(250, 300, false), (500, 300, true), (500, 600, false)]
+        {
+            let mut proof = Proof::new(
+                key,
+                node_keypair(2).public(),
+                4,
+                now,
+                false,
+                DEFAULT_FANOUT,
+                Duration::from_millis(window_ms),
+            );
+            let (tx, _rx) = async_channel::bounded(1024);
+            let senders = BTreeMap::from([(PeerId::random(), tx)]);
+            let mut rng = StdRng::seed_from_u64(9);
+            // The first piece opens the window; a piece arriving `late_ms` later is pushed
+            // only while the window is open.
+            proof.receive(
+                peer,
+                chunk(Some(2), root, &chunks[0]),
+                &senders,
+                64,
+                now,
+                &mut rng,
+            );
+            let before = proof.slots[1].pushes;
+            let late = now + Duration::from_millis(late_ms);
+            proof.receive(
+                peer,
+                chunk(None, root, &chunks[1]),
+                &senders,
+                64,
+                late,
+                &mut rng,
+            );
+            assert_eq!(
+                proof.slots[1].pushes > before,
+                pushed,
+                "{window_ms} ms window, piece at {late_ms} ms"
+            );
         }
     }
 

@@ -137,6 +137,8 @@ def generate(path, mode, case, args):
     # Only WOOF reads the push fanout; other arms' settings stay as they were.
     if mode == "waggle" and getattr(args, "waggle_fanout", None) is not None:
         settings["waggle_fanout"] = args.waggle_fanout
+    if mode == "waggle" and getattr(args, "waggle_push_window_ms", None) is not None:
+        settings["waggle_push_window_ms"] = args.waggle_push_window_ms
     json_write(path / "proof-settings.json", settings)
     json_write(path / "network.json", {"nodes": nodes, "edges": edges, "experiment": exp})
     # Physical latency graph, separate from the libp2p overlay.
@@ -331,6 +333,8 @@ def build_parser():
     parser.add_argument("--stagger-ms", type=int, default=0)
     parser.add_argument("--waggle-fanout", type=int,
                         help="WOOF: peers each piece is pushed to (the binary's default, 2, when omitted)")
+    parser.add_argument("--waggle-push-window-ms", type=int,
+                        help="WOOF: how long a relay pushes after its first piece of a proof (binary default 250)")
     parser.add_argument("--aggregator-delay-ms", type=int, default=0,
                         help="Staggered aggregators (pq spec): position p in a subnet's roster releases p * this later")
     parser.add_argument("--commitment-lead-ms", type=int, default=500,
@@ -364,6 +368,7 @@ def main():
             and 1 <= args.proof_bytes <= 2 * 1024 * 1024 - 1024 and 0 <= args.stagger_ms
             and 0 <= args.aggregator_delay_ms
             and (args.waggle_fanout is None or 1 <= args.waggle_fanout <= 255)
+            and (args.waggle_push_window_ms is None or 0 <= args.waggle_push_window_ms)
             and 1 <= args.rounds and (args.rounds == 1 or args.slot_ms > latest_offset(args) + args.commitment_lead_ms)
             and 0 <= args.commitment_lead_ms < args.release_ms
             and args.release_ms + (args.rounds - 1) * args.slot_ms < args.seconds * 1000 - latest_offset(args)):
