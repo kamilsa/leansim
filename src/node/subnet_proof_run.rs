@@ -33,8 +33,9 @@ pub enum Mode {
     Gossipsub,
     Eip8411,
     Waggle,
-    /// SEACAST (cskiraly/seacast-spec v0.12.0, tier 4) on its Waggle binding: the proof
-    /// Reed–Solomon coded at rate 1/2, any `chunks` of `2 * chunks` rebuild it.
+    /// SEACAST (gattaca-com/seacast-rs) on its Waggle binding: the proof cut at 16 KiB
+    /// and Reed–Solomon coded at rate 1/2, any half of its chunks rebuild it. `chunks`
+    /// is not used.
     Seacast,
     /// Announce and pull of the whole proof as frames on one Waggle topic, instead of a
     /// request-response stream (and its protocol negotiation) per message.
@@ -176,7 +177,13 @@ fn counters(run: &Run<'_>) -> Result<serde_json::Value> {
 
 /// `after - before` for counters; gauges (mesh sizes) keep their `after` value.
 fn difference(after: &serde_json::Value, before: &serde_json::Value) -> serde_json::Value {
-    const GAUGES: [&str; 3] = ["max_mesh", "min_mesh_at_release", "mesh_at_end"];
+    // `links_refused` too: a link is refused at start, before any round's count begins.
+    const GAUGES: [&str; 4] = [
+        "max_mesh",
+        "min_mesh_at_release",
+        "mesh_at_end",
+        "links_refused",
+    ];
     match (after, before) {
         (serde_json::Value::Object(a), serde_json::Value::Object(b)) => a
             .iter()

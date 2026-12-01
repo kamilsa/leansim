@@ -5,7 +5,6 @@ pub mod gf256;
 pub mod local_aggregator;
 pub mod proof_io;
 pub mod recursive;
-pub mod rs_code;
 pub mod seacast;
 pub mod sigsync;
 pub mod state;

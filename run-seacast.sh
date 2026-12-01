@@ -1,7 +1,8 @@
 #!/bin/bash
 # SEACAST proof arm on the 3,713-host 32k-mix map, matched to the published matrix:
-# 1/2/4 proofs per committee x seeds 42/43, 200 kB proofs, K = 64 data chunks
-# coded to N = 128 (rate 1/2), release at 5 s, 25 s run, traffic count from 4.5 s.
+# 1/2/4 proofs per committee x seeds 42/43, 200 kB proofs cut at 16 KiB by the codec
+# and coded at rate 1/2 (--chunks is not used by this arm), release at 5 s, 25 s run,
+# traffic count from 4.5 s.
 # Sequential cases on 24 logical CPUs (0-23); another user's Shadow holds 48-95.
 set -euo pipefail
 cd "$(dirname "$0")"

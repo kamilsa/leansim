@@ -260,6 +260,9 @@ def summarize_round(path, settings, round_, events):
                 seacast[name] += value
         for name, value in (event.get("waggle_pull") or {}).items():
             waggle_pull[name] += value
+    assert not seacast.get("links_refused"), (
+        f"SEACAST refused {seacast['links_refused']} links in {path}: a host has more links than its "
+        "tables hold, so its results are not valid. Raise MAX_LINKS in src/node/seacast.rs.")
     assert set(traffic) == nodes, f"missing host traffic in {path}"
     assert set(release) == proofs, f"missing producers in {path}"
     assert all((p, s, p) in completion for s, p in proofs), f"missing local proof in {path}"
