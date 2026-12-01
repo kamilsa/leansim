@@ -504,6 +504,8 @@ pub(crate) struct ProofWaggle {
     fanout: u8,
     /// How long a relay pushes after its first piece of a proof.
     push_window: Duration,
+    /// Request pieces only for the earliest unfinished proof of each committee.
+    oldest_first: bool,
     rng: StdRng,
     keypair: Keypair,
     /// Proofs this host accepts, with the key that must sign each commitment.
@@ -529,6 +531,7 @@ impl ProofWaggle {
             bytes,
             fanout: DEFAULT_FANOUT,
             push_window: DEFAULT_PUSH_WINDOW,
+            oldest_first: false,
             topic,
             rng: StdRng::seed_from_u64(seed ^ u64::from(node_id)),
             keypair: node_keypair(node_id),
@@ -553,6 +556,28 @@ impl ProofWaggle {
     pub(crate) fn with_push_window(mut self, window: Duration) -> Self {
         self.push_window = window;
         self
+    }
+
+    /// Per committee, requests pieces only for the unfinished proof this host heard of
+    /// first; the others wait until it is complete. Pushes are not held back.
+    pub(crate) fn with_oldest_first(mut self, oldest_first: bool) -> Self {
+        self.oldest_first = oldest_first;
+        self
+    }
+
+    /// The unfinished proof of each committee that this host heard of first.
+    fn first_unfinished(&self) -> BTreeSet<ProofKey> {
+        let mut first: BTreeMap<u32, (Instant, ProofKey)> = BTreeMap::new();
+        for proof in self.proofs.values() {
+            if proof.received < proof.slots.len() {
+                let entry = (proof.registered, proof.key);
+                first
+                    .entry(proof.key.subnet)
+                    .and_modify(|held| *held = (*held).min(entry))
+                    .or_insert(entry);
+            }
+        }
+        first.into_values().map(|(_, key)| key).collect()
     }
 
     /// The proof for `key`, created when this host first hears of it.
@@ -742,11 +767,15 @@ impl ProofWaggle {
         let now = Instant::now();
         let timeout = Duration::from_millis(500)
             + Duration::from_micros(16 * self.bytes.div_ceil(self.count) as u64);
+        // A proof that must wait keeps its `pull_at`, so it is tried again on the next tick.
+        let turn = self.oldest_first.then(|| self.first_unfinished());
         for proof in self.proofs.values_mut() {
             if proof.announce_at.is_some_and(|at| now >= at) {
                 proof.announce(&self.senders, now);
             }
-            if proof.pull_at.is_some_and(|at| now >= at) {
+            if proof.pull_at.is_some_and(|at| now >= at)
+                && turn.as_ref().is_none_or(|turn| turn.contains(&proof.key))
+            {
                 proof.pull(&self.senders, now, timeout, &mut self.rng);
             }
         }
@@ -1008,6 +1037,49 @@ mod tests {
                 pushed,
                 "{window_ms} ms window, piece at {late_ms} ms"
             );
+        }
+    }
+
+    #[test]
+    fn oldest_first_requests_one_proof_of_a_committee_at_a_time() {
+        let older = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let newer = ProofKey {
+            subnet: 1,
+            producer: 3,
+        };
+        let other = ProofKey {
+            subnet: 2,
+            producer: 4,
+        };
+        for oldest_first in [false, true] {
+            let mut waggle = ProofWaggle::new(9, 42, 4, 64, b"t".to_vec(), [older, newer, other])
+                .with_oldest_first(oldest_first);
+            let peer = PeerId::random();
+            let (tx, _rx) = async_channel::bounded(1024);
+            waggle.senders.insert(peer, tx);
+            // The peer holds every piece of all three proofs; this host holds none.
+            let mut all = Bitmap::default();
+            (0..4).for_each(|i| all.set(i));
+            let start = Instant::now() - Duration::from_secs(1);
+            for (i, key) in [older, newer, other].into_iter().enumerate() {
+                waggle.proof(key).unwrap();
+                let proof = waggle.proofs.get_mut(&key).unwrap();
+                proof.registered = start + Duration::from_millis(i as u64);
+                proof.peers.entry(peer).or_default().has = Some(all);
+                proof.pull_at = Some(start);
+            }
+            let requests =
+                |w: &ProofWaggle| [older, newer, other].map(|key| w.proofs[&key].requests);
+            waggle.drive();
+            // Another committee's proof never waits; the newer proof of this one does.
+            assert_eq!(requests(&waggle), [1, u64::from(!oldest_first), 1]);
+            // Once the older proof is complete the newer one takes its turn.
+            waggle.proofs.get_mut(&older).unwrap().received = 4;
+            waggle.drive();
+            assert_eq!(requests(&waggle)[1], 1);
         }
     }
 

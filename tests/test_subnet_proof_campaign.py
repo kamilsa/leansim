@@ -157,7 +157,8 @@ class SubnetProofCampaignTest(unittest.TestCase):
         exp = {"subnet_count": 1}
         case = (exp, [], None, [{"subnet": 0, "producer": 0}], [])
         for fanout, mode, expected in ((4, "waggle", 4), (4, "announce_pull", None), (None, "waggle", None)):
-            extra = [] if fanout is None else ["--waggle-fanout", str(fanout), "--waggle-push-window-ms", "500"]
+            extra = [] if fanout is None else ["--waggle-fanout", str(fanout), "--waggle-push-window-ms", "500",
+                                               "--waggle-oldest-first"]
             args = CAMPAIGN["build_parser"]().parse_args(["out", "--nodes", "16", "--subnets", "1"] + extra)
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "a"
@@ -172,6 +173,7 @@ class SubnetProofCampaignTest(unittest.TestCase):
                 settings = json.loads((path / "proof-settings.json").read_text())
             self.assertEqual(settings.get("waggle_fanout"), expected, (fanout, mode))
             self.assertEqual(settings.get("waggle_push_window_ms"), expected and 500, (fanout, mode))
+            self.assertEqual(settings.get("waggle_oldest_first"), expected and True, (fanout, mode))
 
     def test_k_proofs_per_subnet_counts_own_proof_and_whole_population(self):
         # Subnet 0: producers 0 (position 0, at 5000) and 1 (position 1, at 5600).

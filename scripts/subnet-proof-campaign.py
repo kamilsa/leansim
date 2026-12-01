@@ -139,6 +139,8 @@ def generate(path, mode, case, args):
         settings["waggle_fanout"] = args.waggle_fanout
     if mode == "waggle" and getattr(args, "waggle_push_window_ms", None) is not None:
         settings["waggle_push_window_ms"] = args.waggle_push_window_ms
+    if mode == "waggle" and getattr(args, "waggle_oldest_first", False):
+        settings["waggle_oldest_first"] = True
     json_write(path / "proof-settings.json", settings)
     json_write(path / "network.json", {"nodes": nodes, "edges": edges, "experiment": exp})
     # Physical latency graph, separate from the libp2p overlay.
@@ -333,6 +335,8 @@ def build_parser():
     parser.add_argument("--stagger-ms", type=int, default=0)
     parser.add_argument("--waggle-fanout", type=int,
                         help="WOOF: peers each piece is pushed to (the binary's default, 2, when omitted)")
+    parser.add_argument("--waggle-oldest-first", action="store_true",
+                        help="WOOF: per committee, request pieces only for the earliest unfinished proof")
     parser.add_argument("--waggle-push-window-ms", type=int,
                         help="WOOF: how long a relay pushes after its first piece of a proof (binary default 250)")
     parser.add_argument("--aggregator-delay-ms", type=int, default=0,
