@@ -29,7 +29,10 @@ use super::subnet_proofs::{
 };
 use crate::network::swarm::node_keypair;
 
-const FANOUT: u8 = 2;
+/// Peers each piece is pushed to, unless a run sets another value.
+pub(crate) const DEFAULT_FANOUT: u8 = 2;
+/// Buckets of the per-piece send count: 0..=SENT_BUCKETS-2, then "that many or more".
+const SENT_BUCKETS: usize = 10;
 const PUSH_WINDOW: Duration = Duration::from_millis(250);
 const REQUEST_DELAY: Duration = Duration::from_millis(100);
 const ANNOUNCE_INTERVAL: Duration = Duration::from_millis(50);
@@ -124,6 +127,25 @@ struct Slot {
     piece: Option<Vec<u8>>,
     requested: Option<Request>,
     pushes: u8,
+    /// Copies of this piece sent in answer to a peer's request.
+    replies: u32,
+}
+
+/// What one host did with the pieces of a set of proofs: how many peers it pushed
+/// each held piece to, and how many copies it sent in all, split by whether the
+/// host produced the proof or relayed it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct PushStats {
+    /// Held pieces by number of peers they were pushed to, index = peers.
+    pub(crate) pushed_to_producer: Vec<u64>,
+    pub(crate) pushed_to_relay: Vec<u64>,
+    /// Held pieces by copies sent (pushes and replies), the last bucket open-ended.
+    pub(crate) sent_producer: Vec<u64>,
+    pub(crate) sent_relay: Vec<u64>,
+    /// Piece messages sent as pushes and as replies to requests, and requests sent.
+    pub(crate) pushes: u64,
+    pub(crate) replies: u64,
+    pub(crate) requests: u64,
 }
 
 struct Proof {
@@ -134,6 +156,9 @@ struct Proof {
     commitment: Commitment,
     /// Chunks sent without and with the signature.
     signatures: [u64; 2],
+    /// Requests this host sent for the proof's pieces.
+    requests: u64,
+    fanout: u8,
     /// When this host first heard of the proof.
     registered: Instant,
     first_chunk: Option<Instant>,
@@ -155,6 +180,7 @@ impl Proof {
         count: usize,
         now: Instant,
         producer: bool,
+        fanout: u8,
     ) -> Self {
         Self {
             key,
@@ -162,6 +188,8 @@ impl Proof {
             producer_key,
             commitment: Commitment::default(),
             signatures: [0; 2],
+            requests: 0,
+            fanout,
             registered: now,
             first_chunk: None,
             producer,
@@ -172,6 +200,7 @@ impl Proof {
                     piece: None,
                     requested: None,
                     pushes: 0,
+                    replies: 0,
                 })
                 .collect(),
             peers: BTreeMap::new(),
@@ -258,11 +287,12 @@ impl Proof {
         {
             return;
         }
-        indices.retain(|&i| self.have.get(i) && self.slots[i].pushes < FANOUT);
+        let fanout = self.fanout;
+        indices.retain(|&i| self.have.get(i) && self.slots[i].pushes < fanout);
         if indices.is_empty() {
             return;
         }
-        let per_peer = (self.slots.len() * usize::from(FANOUT) * 2).div_ceil(senders.len().max(1));
+        let per_peer = (self.slots.len() * usize::from(fanout) * 2).div_ceil(senders.len().max(1));
         // A peer need not have advertised anything to be pushed to.
         for &peer in senders.keys() {
             self.peers.entry(peer).or_default();
@@ -273,11 +303,11 @@ impl Proof {
             .map(|(&peer, sender)| (peer, sender, sender.len()))
             .collect::<Vec<_>>();
         candidates.shuffle(rng);
-        for _ in 0..FANOUT {
+        for _ in 0..fanout {
             indices.shuffle(rng);
             indices.sort_by_key(|&i| self.slots[i].pushes);
             for &i in &indices {
-                if self.slots[i].pushes >= FANOUT {
+                if self.slots[i].pushes >= fanout {
                     continue;
                 }
                 if let Some((peer, sender, queued)) = candidates
@@ -355,6 +385,7 @@ impl Proof {
                 .min_by_key(|(p, _, _)| Some(*p) == failed)
             {
                 let at = if self.send(peer, sender, None, Some(i)) {
+                    self.requests += 1;
                     busy.insert(peer);
                     let until = now + timeout;
                     self.slots[i].requested = Some(Request { peer, until });
@@ -435,6 +466,7 @@ impl Proof {
                                     if !self.send(peer, sender, Some(i), None) {
                                         break;
                                     }
+                                    self.slots[i].replies += 1;
                                 }
                             }
                         }
@@ -460,6 +492,8 @@ pub(crate) struct ProofWaggle {
     count: usize,
     bytes: usize,
     topic: Vec<u8>,
+    /// Peers each piece is pushed to.
+    fanout: u8,
     rng: StdRng,
     keypair: Keypair,
     /// Proofs this host accepts, with the key that must sign each commitment.
@@ -483,6 +517,7 @@ impl ProofWaggle {
             node_id,
             count,
             bytes,
+            fanout: DEFAULT_FANOUT,
             topic,
             rng: StdRng::seed_from_u64(seed ^ u64::from(node_id)),
             keypair: node_keypair(node_id),
@@ -496,12 +531,26 @@ impl ProofWaggle {
         }
     }
 
+    /// Pushes each piece to `fanout` peers instead of the default.
+    pub(crate) fn with_fanout(mut self, fanout: u8) -> Self {
+        assert!(fanout >= 1, "a piece must be pushed to at least one peer");
+        self.fanout = fanout;
+        self
+    }
+
     /// The proof for `key`, created when this host first hears of it.
     fn proof(&mut self, key: ProofKey) -> Option<&mut Proof> {
         let producer_key = self.roster.get(&key)?;
-        let (count, producer) = (self.count, self.node_id == key.producer);
+        let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
         Some(self.proofs.entry(key).or_insert_with(|| {
-            Proof::new(key, producer_key.clone(), count, Instant::now(), producer)
+            Proof::new(
+                key,
+                producer_key.clone(),
+                count,
+                Instant::now(),
+                producer,
+                fanout,
+            )
         }))
     }
 
@@ -691,6 +740,36 @@ impl ProofWaggle {
         })
     }
 
+    /// Push and reply counts over the held pieces of the proofs `keep` selects.
+    pub(super) fn push_stats(&self, keep: impl Fn(ProofKey) -> bool) -> PushStats {
+        let pushed = usize::from(self.fanout) + 1;
+        let mut stats = PushStats {
+            pushed_to_producer: vec![0; pushed],
+            pushed_to_relay: vec![0; pushed],
+            sent_producer: vec![0; SENT_BUCKETS],
+            sent_relay: vec![0; SENT_BUCKETS],
+            ..PushStats::default()
+        };
+        for proof in self.proofs.values().filter(|p| keep(p.key)) {
+            stats.requests += proof.requests;
+            let (pushed_to, sent) = if proof.producer {
+                (&mut stats.pushed_to_producer, &mut stats.sent_producer)
+            } else {
+                (&mut stats.pushed_to_relay, &mut stats.sent_relay)
+            };
+            for slot in proof.slots.iter().filter(|s| s.piece.is_some()) {
+                pushed_to[usize::from(slot.pushes)] += 1;
+                let copies = u64::from(slot.pushes) + u64::from(slot.replies);
+                sent[usize::try_from(copies)
+                    .unwrap_or(usize::MAX)
+                    .min(SENT_BUCKETS - 1)] += 1;
+                stats.pushes += u64::from(slot.pushes);
+                stats.replies += u64::from(slot.replies);
+            }
+        }
+        stats
+    }
+
     pub(super) fn pending(&self) -> usize {
         self.proofs
             .values()
@@ -729,7 +808,7 @@ mod tests {
         };
         let (root, chunks) = pieces(key, b"abcd", 2);
         let now = Instant::now();
-        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false);
+        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false, DEFAULT_FANOUT);
         let peer = PeerId::random();
         let mut rng = StdRng::seed_from_u64(9);
         let senders = BTreeMap::new();
@@ -761,7 +840,7 @@ mod tests {
         let (root, chunks) = pieces(key, b"abcd", 2);
         let (other_root, other) = pieces(key, b"wxyz", 2);
         let now = Instant::now();
-        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false);
+        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false, DEFAULT_FANOUT);
         let peer = PeerId::random();
         let mut rng = StdRng::seed_from_u64(9);
         let senders = BTreeMap::new();
@@ -807,6 +886,43 @@ mod tests {
             ..PeerProof::default()
         };
         assert!(!received.needs_signature());
+    }
+
+    #[test]
+    fn a_producer_pushes_each_piece_to_fanout_peers_and_counts_it() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        for fanout in [2u8, 4] {
+            let (root, chunks) = pieces(key, &[7; 64], 4);
+            let mut waggle =
+                ProofWaggle::new(2, 42, 4, 64, b"t".to_vec(), [key]).with_fanout(fanout);
+            // Six peers with room for every message; keep the receivers so the channels stay open.
+            let receivers: Vec<_> = (0..6)
+                .map(|_| {
+                    let (tx, rx) = async_channel::bounded(1024);
+                    waggle.senders.insert(PeerId::random(), tx);
+                    rx
+                })
+                .collect();
+            waggle.release(key, root, chunks).unwrap();
+            let stats = waggle.push_stats(|_| true);
+            let mut pushed_to = vec![0; usize::from(fanout) + 1];
+            pushed_to[usize::from(fanout)] = 4;
+            assert_eq!(stats.pushed_to_producer, pushed_to);
+            assert_eq!(stats.pushed_to_relay, vec![0; usize::from(fanout) + 1]);
+            assert_eq!(stats.sent_producer[usize::from(fanout)], 4);
+            assert_eq!(
+                (stats.pushes, stats.replies, stats.requests),
+                (4 * u64::from(fanout), 0, 0)
+            );
+            // Every push went to a distinct peer per piece.
+            let delivered: usize = receivers.iter().map(async_channel::Receiver::len).sum();
+            assert_eq!(delivered, 4 * usize::from(fanout));
+            // Proofs the filter leaves out are not counted.
+            assert_eq!(waggle.push_stats(|_| false).pushes, 0);
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
-use super::subnet_proof_waggle::{ProofWaggle, DRIVE_INTERVAL};
+use super::subnet_proof_waggle::{ProofWaggle, DEFAULT_FANOUT, DRIVE_INTERVAL};
 use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
 use super::subnet_proofs::{
     pieces, sign_commitment, Admission, Assembly, Piece, ProofKey, Pulls,
@@ -58,6 +58,14 @@ pub struct Settings {
     /// `p * aggregator_delay_ms` after the round's release. 0 releases them together.
     #[serde(default)]
     aggregator_delay_ms: u64,
+    /// WOOF only: peers each piece is pushed to. Settings written before this existed
+    /// used the default.
+    #[serde(default = "default_fanout")]
+    waggle_fanout: u8,
+}
+
+fn default_fanout() -> u8 {
+    DEFAULT_FANOUT
 }
 
 /// Subnet numbers of round `r` start at `r * ROUND_SUBNETS`.
@@ -424,6 +432,10 @@ pub fn run(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
         "commitment must be sent after startup"
     );
     ensure!(
+        settings.waggle_fanout >= 1,
+        "WOOF must push each piece to at least one peer"
+    );
+    ensure!(
         settings.rounds >= 1
             && (settings.rounds == 1
                 || settings.slot_ms > settings.latest_offset() + settings.commitment_lead_ms)
@@ -535,6 +547,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                 waggle_topic.clone(),
                 roster.iter().copied(),
             )
+            .with_fanout(settings.waggle_fanout)
         }),
         waggle_pull: (settings.mode == Mode::AnnouncePullWaggle).then(|| {
             ProofWagglePull::new(
@@ -670,6 +683,12 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
     // Round r's traffic runs from its mark to the next round's, the last to the end.
     for (round, pair) in snapshots.windows(2).enumerate() {
         let mut event = difference(&pair[1], &pair[0]);
+        // Push counts belong to the round's proofs, not to its time window.
+        if let Some(waggle) = &run.waggle {
+            let round = u32::try_from(round)?;
+            event["woof_push"] =
+                serde_json::to_value(waggle.push_stats(|key| key.subnet / ROUND_SUBNETS == round))?;
+        }
         event["event"] = "proof_traffic".into();
         event["node_id"] = cfg.node_id.into();
         event["round"] = round.into();
@@ -707,6 +726,7 @@ mod tests {
                 rounds: 1,
                 slot_ms: 0,
                 aggregator_delay_ms: 0,
+                waggle_fanout: DEFAULT_FANOUT,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -745,6 +765,7 @@ mod tests {
             "chunks": 64, "producers": [key]}))
         .unwrap();
         assert_eq!(old.roster(), vec![(0, key)]);
+        assert_eq!(old.waggle_fanout, DEFAULT_FANOUT);
     }
 
     #[test]
