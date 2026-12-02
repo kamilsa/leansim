@@ -29,8 +29,13 @@ use super::subnet_proofs::{
 };
 use crate::network::swarm::node_keypair;
 
-const FANOUT: u8 = 2;
-const PUSH_WINDOW: Duration = Duration::from_millis(250);
+/// Peers each piece is pushed to, unless a run sets another value.
+pub(crate) const DEFAULT_FANOUT: u8 = 2;
+/// Buckets of the per-piece send count: 0..=SENT_BUCKETS-2, then "that many or more".
+const SENT_BUCKETS: usize = 10;
+/// How long after its first verified piece of a proof a relay keeps pushing, unless a
+/// run sets another value. The producer always pushes.
+pub(crate) const DEFAULT_PUSH_WINDOW: Duration = Duration::from_millis(250);
 const REQUEST_DELAY: Duration = Duration::from_millis(100);
 const ANNOUNCE_INTERVAL: Duration = Duration::from_millis(50);
 const QUEUE_RETRY: Duration = Duration::from_millis(100);
@@ -124,6 +129,25 @@ struct Slot {
     piece: Option<Vec<u8>>,
     requested: Option<Request>,
     pushes: u8,
+    /// Copies of this piece sent in answer to a peer's request.
+    replies: u32,
+}
+
+/// What one host did with the pieces of a set of proofs: how many peers it pushed
+/// each held piece to, and how many copies it sent in all, split by whether the
+/// host produced the proof or relayed it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct PushStats {
+    /// Held pieces by number of peers they were pushed to, index = peers.
+    pub(crate) pushed_to_producer: Vec<u64>,
+    pub(crate) pushed_to_relay: Vec<u64>,
+    /// Held pieces by copies sent (pushes and replies), the last bucket open-ended.
+    pub(crate) sent_producer: Vec<u64>,
+    pub(crate) sent_relay: Vec<u64>,
+    /// Piece messages sent as pushes and as replies to requests, and requests sent.
+    pub(crate) pushes: u64,
+    pub(crate) replies: u64,
+    pub(crate) requests: u64,
 }
 
 struct Proof {
@@ -134,6 +158,13 @@ struct Proof {
     commitment: Commitment,
     /// Chunks sent without and with the signature.
     signatures: [u64; 2],
+    /// Requests this host sent for the proof's pieces.
+    requests: u64,
+    fanout: u8,
+    push_window: Duration,
+    /// Whether this host, as a relay, may push the piece it is receiving. Set per
+    /// message by the owner when pushes are ordered; the producer always pushes.
+    relay_pushes: bool,
     /// When this host first heard of the proof.
     registered: Instant,
     first_chunk: Option<Instant>,
@@ -155,6 +186,8 @@ impl Proof {
         count: usize,
         now: Instant,
         producer: bool,
+        fanout: u8,
+        push_window: Duration,
     ) -> Self {
         Self {
             key,
@@ -162,6 +195,10 @@ impl Proof {
             producer_key,
             commitment: Commitment::default(),
             signatures: [0; 2],
+            requests: 0,
+            fanout,
+            push_window,
+            relay_pushes: true,
             registered: now,
             first_chunk: None,
             producer,
@@ -172,6 +209,7 @@ impl Proof {
                     piece: None,
                     requested: None,
                     pushes: 0,
+                    replies: 0,
                 })
                 .collect(),
             peers: BTreeMap::new(),
@@ -254,15 +292,20 @@ impl Proof {
 
     fn push(&mut self, senders: &Senders, mut indices: Vec<usize>, now: Instant, rng: &mut StdRng) {
         if self.first_chunk.is_none()
-            || (!self.producer && self.first_chunk.is_some_and(|at| now >= at + PUSH_WINDOW))
+            || (!self.producer
+                && (!self.relay_pushes
+                    || self
+                        .first_chunk
+                        .is_some_and(|at| now >= at + self.push_window)))
         {
             return;
         }
-        indices.retain(|&i| self.have.get(i) && self.slots[i].pushes < FANOUT);
+        let fanout = self.fanout;
+        indices.retain(|&i| self.have.get(i) && self.slots[i].pushes < fanout);
         if indices.is_empty() {
             return;
         }
-        let per_peer = (self.slots.len() * usize::from(FANOUT) * 2).div_ceil(senders.len().max(1));
+        let per_peer = (self.slots.len() * usize::from(fanout) * 2).div_ceil(senders.len().max(1));
         // A peer need not have advertised anything to be pushed to.
         for &peer in senders.keys() {
             self.peers.entry(peer).or_default();
@@ -273,11 +316,11 @@ impl Proof {
             .map(|(&peer, sender)| (peer, sender, sender.len()))
             .collect::<Vec<_>>();
         candidates.shuffle(rng);
-        for _ in 0..FANOUT {
+        for _ in 0..fanout {
             indices.shuffle(rng);
             indices.sort_by_key(|&i| self.slots[i].pushes);
             for &i in &indices {
-                if self.slots[i].pushes >= FANOUT {
+                if self.slots[i].pushes >= fanout {
                     continue;
                 }
                 if let Some((peer, sender, queued)) = candidates
@@ -355,6 +398,7 @@ impl Proof {
                 .min_by_key(|(p, _, _)| Some(*p) == failed)
             {
                 let at = if self.send(peer, sender, None, Some(i)) {
+                    self.requests += 1;
                     busy.insert(peer);
                     let until = now + timeout;
                     self.slots[i].requested = Some(Request { peer, until });
@@ -435,6 +479,7 @@ impl Proof {
                                     if !self.send(peer, sender, Some(i), None) {
                                         break;
                                     }
+                                    self.slots[i].replies += 1;
                                 }
                             }
                         }
@@ -460,6 +505,14 @@ pub(crate) struct ProofWaggle {
     count: usize,
     bytes: usize,
     topic: Vec<u8>,
+    /// Peers each piece is pushed to.
+    fanout: u8,
+    /// How long a relay pushes after its first piece of a proof.
+    push_window: Duration,
+    /// Request pieces only for the earliest unfinished proof of each committee.
+    oldest_first: bool,
+    /// Relay pushes only for the earliest unfinished proof of each committee.
+    ordered_pushes: bool,
     rng: StdRng,
     keypair: Keypair,
     /// Proofs this host accepts, with the key that must sign each commitment.
@@ -483,6 +536,10 @@ impl ProofWaggle {
             node_id,
             count,
             bytes,
+            fanout: DEFAULT_FANOUT,
+            push_window: DEFAULT_PUSH_WINDOW,
+            oldest_first: false,
+            ordered_pushes: false,
             topic,
             rng: StdRng::seed_from_u64(seed ^ u64::from(node_id)),
             keypair: node_keypair(node_id),
@@ -496,12 +553,83 @@ impl ProofWaggle {
         }
     }
 
+    /// Pushes each piece to `fanout` peers instead of the default.
+    pub(crate) fn with_fanout(mut self, fanout: u8) -> Self {
+        assert!(fanout >= 1, "a piece must be pushed to at least one peer");
+        self.fanout = fanout;
+        self
+    }
+
+    /// Relays push for `window` after their first piece of a proof instead of the default.
+    pub(crate) fn with_push_window(mut self, window: Duration) -> Self {
+        self.push_window = window;
+        self
+    }
+
+    /// Per committee, requests pieces only for the unfinished proof this host heard of
+    /// first; the others wait until it is complete. Pushes are not held back.
+    pub(crate) fn with_oldest_first(mut self, oldest_first: bool) -> Self {
+        self.oldest_first = oldest_first;
+        self
+    }
+
+    /// Per committee, a relay pushes a piece on only if it belongs to the unfinished proof
+    /// this host heard of first; pieces of later proofs are held and served on request.
+    /// The producer still pushes its own proof.
+    pub(crate) fn with_ordered_pushes(mut self, ordered_pushes: bool) -> Self {
+        self.ordered_pushes = ordered_pushes;
+        self
+    }
+
+    /// Whether `key` is the unfinished proof of its committee that this host heard of first.
+    fn is_turn(&self, key: ProofKey) -> bool {
+        let Some(proof) = self.proofs.get(&key) else {
+            return true;
+        };
+        let mine = (proof.registered, key);
+        let committee = ProofKey {
+            subnet: key.subnet,
+            producer: 0,
+        }..=ProofKey {
+            subnet: key.subnet,
+            producer: u32::MAX,
+        };
+        !self
+            .proofs
+            .range(committee)
+            .any(|(_, p)| p.received < p.slots.len() && (p.registered, p.key) < mine)
+    }
+
+    /// The unfinished proof of each committee that this host heard of first.
+    fn first_unfinished(&self) -> BTreeSet<ProofKey> {
+        let mut first: BTreeMap<u32, (Instant, ProofKey)> = BTreeMap::new();
+        for proof in self.proofs.values() {
+            if proof.received < proof.slots.len() {
+                let entry = (proof.registered, proof.key);
+                first
+                    .entry(proof.key.subnet)
+                    .and_modify(|held| *held = (*held).min(entry))
+                    .or_insert(entry);
+            }
+        }
+        first.into_values().map(|(_, key)| key).collect()
+    }
+
     /// The proof for `key`, created when this host first hears of it.
     fn proof(&mut self, key: ProofKey) -> Option<&mut Proof> {
         let producer_key = self.roster.get(&key)?;
-        let (count, producer) = (self.count, self.node_id == key.producer);
+        let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
+        let window = self.push_window;
         Some(self.proofs.entry(key).or_insert_with(|| {
-            Proof::new(key, producer_key.clone(), count, Instant::now(), producer)
+            Proof::new(
+                key,
+                producer_key.clone(),
+                count,
+                Instant::now(),
+                producer,
+                fanout,
+                window,
+            )
         }))
     }
 
@@ -654,7 +782,9 @@ impl ProofWaggle {
                 }
                 let key = codec().deserialize::<ProofKey>(&pieces.object_id).ok()?;
                 self.proof(key)?;
+                let relay_pushes = !self.ordered_pushes || self.is_turn(key);
                 let proof = self.proofs.get_mut(&key).expect("just created");
+                proof.relay_pushes = relay_pushes;
                 if proof.receive(
                     peer_id,
                     pieces,
@@ -674,11 +804,15 @@ impl ProofWaggle {
         let now = Instant::now();
         let timeout = Duration::from_millis(500)
             + Duration::from_micros(16 * self.bytes.div_ceil(self.count) as u64);
+        // A proof that must wait keeps its `pull_at`, so it is tried again on the next tick.
+        let turn = self.oldest_first.then(|| self.first_unfinished());
         for proof in self.proofs.values_mut() {
             if proof.announce_at.is_some_and(|at| now >= at) {
                 proof.announce(&self.senders, now);
             }
-            if proof.pull_at.is_some_and(|at| now >= at) {
+            if proof.pull_at.is_some_and(|at| now >= at)
+                && turn.as_ref().is_none_or(|turn| turn.contains(&proof.key))
+            {
                 proof.pull(&self.senders, now, timeout, &mut self.rng);
             }
         }
@@ -689,6 +823,36 @@ impl ProofWaggle {
         self.proofs.values().fold([0; 2], |sum, proof| {
             [sum[0] + proof.signatures[0], sum[1] + proof.signatures[1]]
         })
+    }
+
+    /// Push and reply counts over the held pieces of the proofs `keep` selects.
+    pub(super) fn push_stats(&self, keep: impl Fn(ProofKey) -> bool) -> PushStats {
+        let pushed = usize::from(self.fanout) + 1;
+        let mut stats = PushStats {
+            pushed_to_producer: vec![0; pushed],
+            pushed_to_relay: vec![0; pushed],
+            sent_producer: vec![0; SENT_BUCKETS],
+            sent_relay: vec![0; SENT_BUCKETS],
+            ..PushStats::default()
+        };
+        for proof in self.proofs.values().filter(|p| keep(p.key)) {
+            stats.requests += proof.requests;
+            let (pushed_to, sent) = if proof.producer {
+                (&mut stats.pushed_to_producer, &mut stats.sent_producer)
+            } else {
+                (&mut stats.pushed_to_relay, &mut stats.sent_relay)
+            };
+            for slot in proof.slots.iter().filter(|s| s.piece.is_some()) {
+                pushed_to[usize::from(slot.pushes)] += 1;
+                let copies = u64::from(slot.pushes) + u64::from(slot.replies);
+                sent[usize::try_from(copies)
+                    .unwrap_or(usize::MAX)
+                    .min(SENT_BUCKETS - 1)] += 1;
+                stats.pushes += u64::from(slot.pushes);
+                stats.replies += u64::from(slot.replies);
+            }
+        }
+        stats
     }
 
     pub(super) fn pending(&self) -> usize {
@@ -729,7 +893,15 @@ mod tests {
         };
         let (root, chunks) = pieces(key, b"abcd", 2);
         let now = Instant::now();
-        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false);
+        let mut proof = Proof::new(
+            key,
+            node_keypair(2).public(),
+            2,
+            now,
+            false,
+            DEFAULT_FANOUT,
+            DEFAULT_PUSH_WINDOW,
+        );
         let peer = PeerId::random();
         let mut rng = StdRng::seed_from_u64(9);
         let senders = BTreeMap::new();
@@ -761,7 +933,15 @@ mod tests {
         let (root, chunks) = pieces(key, b"abcd", 2);
         let (other_root, other) = pieces(key, b"wxyz", 2);
         let now = Instant::now();
-        let mut proof = Proof::new(key, node_keypair(2).public(), 2, now, false);
+        let mut proof = Proof::new(
+            key,
+            node_keypair(2).public(),
+            2,
+            now,
+            false,
+            DEFAULT_FANOUT,
+            DEFAULT_PUSH_WINDOW,
+        );
         let peer = PeerId::random();
         let mut rng = StdRng::seed_from_u64(9);
         let senders = BTreeMap::new();
@@ -807,6 +987,188 @@ mod tests {
             ..PeerProof::default()
         };
         assert!(!received.needs_signature());
+    }
+
+    #[test]
+    fn a_producer_pushes_each_piece_to_fanout_peers_and_counts_it() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        for fanout in [2u8, 4] {
+            let (root, chunks) = pieces(key, &[7; 64], 4);
+            let mut waggle =
+                ProofWaggle::new(2, 42, 4, 64, b"t".to_vec(), [key]).with_fanout(fanout);
+            // Six peers with room for every message; keep the receivers so the channels stay open.
+            let receivers: Vec<_> = (0..6)
+                .map(|_| {
+                    let (tx, rx) = async_channel::bounded(1024);
+                    waggle.senders.insert(PeerId::random(), tx);
+                    rx
+                })
+                .collect();
+            waggle.release(key, root, chunks).unwrap();
+            let stats = waggle.push_stats(|_| true);
+            let mut pushed_to = vec![0; usize::from(fanout) + 1];
+            pushed_to[usize::from(fanout)] = 4;
+            assert_eq!(stats.pushed_to_producer, pushed_to);
+            assert_eq!(stats.pushed_to_relay, vec![0; usize::from(fanout) + 1]);
+            assert_eq!(stats.sent_producer[usize::from(fanout)], 4);
+            assert_eq!(
+                (stats.pushes, stats.replies, stats.requests),
+                (4 * u64::from(fanout), 0, 0)
+            );
+            // Every push went to a distinct peer per piece.
+            let delivered: usize = receivers.iter().map(async_channel::Receiver::len).sum();
+            assert_eq!(delivered, 4 * usize::from(fanout));
+            // Proofs the filter leaves out are not counted.
+            assert_eq!(waggle.push_stats(|_| false).pushes, 0);
+        }
+    }
+
+    #[test]
+    fn a_relay_pushes_only_within_its_push_window() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (root, chunks) = pieces(key, &[7; 64], 4);
+        let peer = PeerId::random();
+        let now = Instant::now();
+        for (window_ms, late_ms, pushed) in [(250, 300, false), (500, 300, true), (500, 600, false)]
+        {
+            let mut proof = Proof::new(
+                key,
+                node_keypair(2).public(),
+                4,
+                now,
+                false,
+                DEFAULT_FANOUT,
+                Duration::from_millis(window_ms),
+            );
+            let (tx, _rx) = async_channel::bounded(1024);
+            let senders = BTreeMap::from([(PeerId::random(), tx)]);
+            let mut rng = StdRng::seed_from_u64(9);
+            // The first piece opens the window; a piece arriving `late_ms` later is pushed
+            // only while the window is open.
+            proof.receive(
+                peer,
+                chunk(Some(2), root, &chunks[0]),
+                &senders,
+                64,
+                now,
+                &mut rng,
+            );
+            let before = proof.slots[1].pushes;
+            let late = now + Duration::from_millis(late_ms);
+            proof.receive(
+                peer,
+                chunk(None, root, &chunks[1]),
+                &senders,
+                64,
+                late,
+                &mut rng,
+            );
+            assert_eq!(
+                proof.slots[1].pushes > before,
+                pushed,
+                "{window_ms} ms window, piece at {late_ms} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn oldest_first_requests_one_proof_of_a_committee_at_a_time() {
+        let older = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let newer = ProofKey {
+            subnet: 1,
+            producer: 3,
+        };
+        let other = ProofKey {
+            subnet: 2,
+            producer: 4,
+        };
+        for oldest_first in [false, true] {
+            let mut waggle = ProofWaggle::new(9, 42, 4, 64, b"t".to_vec(), [older, newer, other])
+                .with_oldest_first(oldest_first);
+            let peer = PeerId::random();
+            let (tx, _rx) = async_channel::bounded(1024);
+            waggle.senders.insert(peer, tx);
+            // The peer holds every piece of all three proofs; this host holds none.
+            let mut all = Bitmap::default();
+            (0..4).for_each(|i| all.set(i));
+            let start = Instant::now() - Duration::from_secs(1);
+            for (i, key) in [older, newer, other].into_iter().enumerate() {
+                waggle.proof(key).unwrap();
+                let proof = waggle.proofs.get_mut(&key).unwrap();
+                proof.registered = start + Duration::from_millis(i as u64);
+                proof.peers.entry(peer).or_default().has = Some(all);
+                proof.pull_at = Some(start);
+            }
+            let requests =
+                |w: &ProofWaggle| [older, newer, other].map(|key| w.proofs[&key].requests);
+            waggle.drive();
+            // Another committee's proof never waits; the newer proof of this one does.
+            assert_eq!(requests(&waggle), [1, u64::from(!oldest_first), 1]);
+            // Once the older proof is complete the newer one takes its turn.
+            waggle.proofs.get_mut(&older).unwrap().received = 4;
+            waggle.drive();
+            assert_eq!(requests(&waggle)[1], 1);
+        }
+    }
+
+    #[test]
+    fn ordered_pushes_relay_only_the_first_unfinished_proof_of_a_committee() {
+        let older = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let newer = ProofKey {
+            subnet: 1,
+            producer: 3,
+        };
+        let (root, chunks) = pieces(newer, &[7; 64], 4);
+        for ordered in [false, true] {
+            let mut waggle = ProofWaggle::new(9, 42, 4, 64, b"t".to_vec(), [older, newer])
+                .with_ordered_pushes(ordered);
+            let from = PeerId::random();
+            let id = ConnectionId::new_unchecked(1);
+            let link = |sender| Link {
+                id,
+                receiving: true,
+                sender,
+            };
+            waggle.links.insert(from, link(None));
+            // Two peers to push to; keep the receivers so the channels stay open.
+            let receivers: Vec<_> = (0..2)
+                .map(|_| {
+                    let (tx, rx) = async_channel::bounded(1024);
+                    waggle.senders.insert(PeerId::random(), tx);
+                    rx
+                })
+                .collect();
+            // This host heard of the older proof first and holds none of it.
+            waggle.proof(older).unwrap();
+            let mut deliver = |w: &mut ProofWaggle, signer, piece: &Piece| {
+                w.on_topic(TopicEvent::Pieces {
+                    peer_id: from,
+                    connection_id: id,
+                    pieces: chunk(signer, root, piece),
+                });
+            };
+            deliver(&mut waggle, Some(3), &chunks[0]);
+            assert!(waggle.is_turn(older) && !waggle.is_turn(newer));
+            assert_eq!(waggle.proofs[&newer].slots[0].pushes > 0, !ordered);
+            // Once the older proof is complete the newer one is pushed on again.
+            waggle.proofs.get_mut(&older).unwrap().received = 4;
+            assert!(waggle.is_turn(newer));
+            deliver(&mut waggle, None, &chunks[1]);
+            assert!(waggle.proofs[&newer].slots[1].pushes > 0);
+            drop(receivers);
+        }
     }
 
     #[test]

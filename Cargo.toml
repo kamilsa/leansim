@@ -27,6 +27,10 @@ bytes = "1.0"
 zero-copy-write = { path = "patch/zero-copy-write" }
 waggle = { path = "patch/waggle" }
 
+[dev-dependencies]
+# Already in the tree through waggle; tests build real Waggle piece senders with it.
+async-channel = "2.5.0"
+
 [patch.crates-io]
 quinn-udp = { path = "patch/quinn-udp" }
 libp2p-gossipsub = { path = "patch/libp2p-gossipsub" }

@@ -146,6 +146,36 @@ class SubnetProofCampaignTest(unittest.TestCase):
                 self.assertEqual(result["waggle_pull"],
                                  {"fetch_timeouts": 1, "duplicate_proofs": 2} if counters else None)
 
+    def test_woof_push_counters_are_summed_per_bucket(self):
+        events = [None, {"pushed_to_relay": [1, 2, 3], "pushes": 5, "replies": 1},
+                  {"pushed_to_relay": [0, 4, 0], "pushes": 2, "replies": 0}]
+        self.assertEqual(CAMPAIGN["sum_woof_push"](events),
+                         {"pushed_to_relay": [1, 6, 3], "pushes": 7, "replies": 1})
+        self.assertIsNone(CAMPAIGN["sum_woof_push"]([None, None]))
+
+    def test_waggle_fanout_is_written_only_for_woof(self):
+        exp = {"subnet_count": 1}
+        case = (exp, [], None, [{"subnet": 0, "producer": 0}], [])
+        for fanout, mode, expected in ((4, "waggle", 4), (4, "announce_pull", None), (None, "waggle", None)):
+            extra = [] if fanout is None else ["--waggle-fanout", str(fanout), "--waggle-push-window-ms", "500",
+                                               "--waggle-oldest-first", "--waggle-ordered-pushes"]
+            args = CAMPAIGN["build_parser"]().parse_args(["out", "--nodes", "16", "--subnets", "1"] + extra)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a"
+                original = CAMPAIGN["SHADOW"]
+                try:
+                    CAMPAIGN["generate"].__globals__["SHADOW"] = {**original, "write_topology": lambda *a: None,
+                                                                 "write_shadow_yaml": lambda *a, **k: None,
+                                                                 "LEANSIM_BIN_DOCKER": "x"}
+                    CAMPAIGN["generate"](path, mode, case, args)
+                finally:
+                    CAMPAIGN["generate"].__globals__["SHADOW"] = original
+                settings = json.loads((path / "proof-settings.json").read_text())
+            self.assertEqual(settings.get("waggle_fanout"), expected, (fanout, mode))
+            self.assertEqual(settings.get("waggle_push_window_ms"), expected and 500, (fanout, mode))
+            self.assertEqual(settings.get("waggle_oldest_first"), expected and True, (fanout, mode))
+            self.assertEqual(settings.get("waggle_ordered_pushes"), expected and True, (fanout, mode))
+
     def test_k_proofs_per_subnet_counts_own_proof_and_whole_population(self):
         # Subnet 0: producers 0 (position 0, at 5000) and 1 (position 1, at 5600).
         # Subnet 1: producers 2 (position 0) and 3 (position 1, at 5600).

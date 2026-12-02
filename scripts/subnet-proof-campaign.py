@@ -134,6 +134,15 @@ def generate(path, mode, case, args):
                 "commitment_lead_ms": args.commitment_lead_ms, "chunks": args.chunks, "producers": producers,
                 "rounds": args.rounds, "slot_ms": args.slot_ms,
                 "aggregator_delay_ms": getattr(args, "aggregator_delay_ms", 0)}
+    # Only WOOF reads the push fanout; other arms' settings stay as they were.
+    if mode == "waggle" and getattr(args, "waggle_fanout", None) is not None:
+        settings["waggle_fanout"] = args.waggle_fanout
+    if mode == "waggle" and getattr(args, "waggle_push_window_ms", None) is not None:
+        settings["waggle_push_window_ms"] = args.waggle_push_window_ms
+    if mode == "waggle" and getattr(args, "waggle_oldest_first", False):
+        settings["waggle_oldest_first"] = True
+    if mode == "waggle" and getattr(args, "waggle_ordered_pushes", False):
+        settings["waggle_ordered_pushes"] = True
     json_write(path / "proof-settings.json", settings)
     json_write(path / "network.json", {"nodes": nodes, "edges": edges, "experiment": exp})
     # Physical latency graph, separate from the libp2p overlay.
@@ -235,6 +244,22 @@ def read_events(path, rounds):
     return out
 
 
+def sum_woof_push(events):
+    """Adds the hosts' WOOF push counters: integers add, histograms add per bucket.
+    None when no host logged them (other arms, older binaries)."""
+    histograms, counts, seen = {}, defaultdict(int), False
+    for event in filter(None, events):
+        seen = True
+        for name, value in event.items():
+            if isinstance(value, list):
+                old = histograms.setdefault(name, [0] * len(value))
+                assert len(value) == len(old), name
+                histograms[name] = [a + b for a, b in zip(old, value)]
+            else:
+                counts[name] += value
+    return {**histograms, **counts} if seen else None
+
+
 def summarize(path):
     settings = json.loads((path / "proof-settings.json").read_text())
     rounds = [summarize_round(path, settings, r, events)
@@ -255,6 +280,7 @@ def summarize_round(path, settings, round_, events):
     for event in traffic.values():
         for name, value in (event.get("waggle_pull") or {}).items():
             waggle_pull[name] += value
+    woof_push = sum_woof_push(event.get("woof_push") for event in traffic.values())
     assert set(traffic) == nodes, f"missing host traffic in {path}"
     assert set(release) == proofs, f"missing producers in {path}"
     assert all((p, s, p) in completion for s, p in proofs), f"missing local proof in {path}"
@@ -289,7 +315,7 @@ def summarize_round(path, settings, round_, events):
             "pending_fetches": sum(t["pending_fetches"] for t in traffic.values()),
             "chunks_signed": sum(t.get("chunks_signed", 0) for t in traffic.values()),
             "chunks_unsigned": sum(t.get("chunks_unsigned", 0) for t in traffic.values()),
-            "waggle_pull": dict(waggle_pull) or None, "directory": str(path)}
+            "waggle_pull": dict(waggle_pull) or None, "woof_push": woof_push, "directory": str(path)}
 
 
 def build_parser():
@@ -309,6 +335,14 @@ def build_parser():
     parser.add_argument("--chunks", type=int, default=16)
     parser.add_argument("--release-ms", type=int, default=5000)
     parser.add_argument("--stagger-ms", type=int, default=0)
+    parser.add_argument("--waggle-fanout", type=int,
+                        help="WOOF: peers each piece is pushed to (the binary's default, 2, when omitted)")
+    parser.add_argument("--waggle-ordered-pushes", action="store_true",
+                        help="WOOF: per committee, relays push on only pieces of the earliest unfinished proof")
+    parser.add_argument("--waggle-oldest-first", action="store_true",
+                        help="WOOF: per committee, request pieces only for the earliest unfinished proof")
+    parser.add_argument("--waggle-push-window-ms", type=int,
+                        help="WOOF: how long a relay pushes after its first piece of a proof (binary default 250)")
     parser.add_argument("--aggregator-delay-ms", type=int, default=0,
                         help="Staggered aggregators (pq spec): position p in a subnet's roster releases p * this later")
     parser.add_argument("--commitment-lead-ms", type=int, default=500,
@@ -341,6 +375,8 @@ def main():
     if not (1 <= min(args.copies) and 1 <= args.chunks <= 256 and args.chunks & (args.chunks - 1) == 0
             and 1 <= args.proof_bytes <= 2 * 1024 * 1024 - 1024 and 0 <= args.stagger_ms
             and 0 <= args.aggregator_delay_ms
+            and (args.waggle_fanout is None or 1 <= args.waggle_fanout <= 255)
+            and (args.waggle_push_window_ms is None or 0 <= args.waggle_push_window_ms)
             and 1 <= args.rounds and (args.rounds == 1 or args.slot_ms > latest_offset(args) + args.commitment_lead_ms)
             and 0 <= args.commitment_lead_ms < args.release_ms
             and args.release_ms + (args.rounds - 1) * args.slot_ms < args.seconds * 1000 - latest_offset(args)):
