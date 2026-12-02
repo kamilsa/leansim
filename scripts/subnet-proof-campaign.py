@@ -127,6 +127,25 @@ def make_mixed_case(args, seed, copies):
     return exp, nodes, latency, producers, sorted(edges)
 
 
+WAGGLE_MODES = ("waggle", "announce_pull_waggle")
+
+
+def faulty_hosts(nodes, producers, seed, percent):
+    """`percent` of the hosts, the first in a seeded order of those that produce no proof.
+
+    Every proof is still released, a larger share adds hosts to those of a smaller one,
+    and withholders and crashing hosts of one seed are the same hosts.
+    """
+    hosts = sorted({n["node_id"] for n in nodes} - {p["producer"] for p in producers})
+    random.Random(f"leansim-proof-faults-{seed}").shuffle(hosts)
+    return sorted(hosts[:math.ceil(len(nodes) * percent / 100 - 1e-9)])
+
+
+def crash_ms(args):
+    """When crashing hosts stop: `crash_offset_ms` after the last round's first release."""
+    return args.release_ms + (args.rounds - 1) * args.slot_ms + args.crash_offset_ms
+
+
 def generate(path, mode, case, args):
     exp, nodes, latency, producers, edges = case
     path.mkdir(parents=True, exist_ok=False)
@@ -145,6 +164,11 @@ def generate(path, mode, case, args):
         settings["waggle_ordered_pushes"] = True
     if mode == "waggle" and getattr(args, "waggle_request_delay_ms", None) is not None:
         settings["waggle_request_delay_ms"] = args.waggle_request_delay_ms
+    # Faults are written only when asked for, so fault-free settings stay as they were.
+    if hosts := faulty_hosts(nodes, producers, exp.get("geo_seed"), getattr(args, "withholders", 0)):
+        settings["withholders"] = hosts
+    if hosts := faulty_hosts(nodes, producers, exp.get("geo_seed"), getattr(args, "crashes", 0)):
+        settings.update(crashing=hosts, crash_ms=crash_ms(args))
     json_write(path / "proof-settings.json", settings)
     json_write(path / "network.json", {"nodes": nodes, "edges": edges, "experiment": exp})
     # Physical latency graph, separate from the libp2p overlay.
@@ -218,8 +242,12 @@ def held_k(nodes, subnets, completion, release, producers):
     return out
 
 
-def read_events(path, rounds):
-    """Per round: releases, completions and per-host traffic, with round-local subnet numbers."""
+def read_events(path, rounds, faults=None):
+    """Per round: releases, completions and per-host traffic, with round-local subnet numbers.
+
+    A `faults` dict collects when each crashing host stopped (`crashed`) and when each
+    peer dropped its connection to one (`lost`, a list of (host, peer, ms)).
+    """
     out = [({}, {}, {}) for _ in range(rounds)]
     for stdout in (path / "shadow.data" / "hosts").glob("node-*/*.stdout"):
         for line in stdout.read_text().splitlines():
@@ -233,6 +261,12 @@ def read_events(path, rounds):
                 release, completion, traffic = out[event.get("round", 0)]
                 assert node not in traffic
                 traffic[node] = event
+                continue
+            if kind in ("proof_crash", "proof_peer_lost"):
+                if faults is not None and kind == "proof_crash":
+                    faults.setdefault("crashed", {})[node] = event["ms"]
+                elif faults is not None:
+                    faults.setdefault("lost", []).append((node, event["peer"], event["ms"]))
                 continue
             round_, subnet = divmod(event["subnet"], ROUND_SUBNETS)
             release, completion, traffic = out[round_]
@@ -264,16 +298,34 @@ def sum_woof_push(events):
 
 def summarize(path):
     settings = json.loads((path / "proof-settings.json").read_text())
-    rounds = [summarize_round(path, settings, r, events)
-              for r, events in enumerate(read_events(path, settings.get("rounds", 1)))]
+    faults = {}
+    events = read_events(path, settings.get("rounds", 1), faults)
+    rounds = [summarize_round(path, settings, r, round_events, faults) for r, round_events in enumerate(events)]
     # The top level is the last round: with several rounds, the first warms the network up.
     return {**rounds[-1], "rounds": rounds} if len(rounds) > 1 else rounds[0]
 
 
-def summarize_round(path, settings, round_, events):
+def fault_summary(settings, faults, honest):
+    """Who was faulty and, for crashes, how long peers kept their connection to a dead host."""
+    out = {"withholders": len(settings.get("withholders", [])), "crashing": len(settings.get("crashing", [])),
+           "honest_hosts": len(honest)}
+    if settings.get("crashing"):
+        crashed = faults.get("crashed", {})
+        assert set(crashed) == set(settings["crashing"]), "a crashing host did not log its crash"
+        kept = [ms - crashed[peer] for _, peer, ms in faults.get("lost", [])]
+        out.update(crash_ms=settings["crash_ms"], crash_logged_ms=[min(crashed.values()), max(crashed.values())],
+                   connections_lost=len(kept), connection_kept_ms_min=min(kept, default=None),
+                   connection_kept_ms_p50=percentile(kept, .50), connection_kept_ms_max=max(kept, default=None))
+    return out
+
+
+def summarize_round(path, settings, round_, events, faults=None):
     network = json.loads((path / "network.json").read_text())
     exp = network["experiment"]
     nodes = {n["node_id"] for n in network["nodes"]}
+    # Times are over the hosts that neither withhold nor crash; traffic is over all hosts.
+    crashing = set(settings.get("crashing", []))
+    honest = nodes - crashing - set(settings.get("withholders", []))
     subnets = set(range(exp["subnet_count"]))
     proofs = {(p["subnet"], p["producer"]) for p in settings["producers"]}
     release, completion, traffic = events
@@ -283,7 +335,8 @@ def summarize_round(path, settings, round_, events):
         for name, value in (event.get("waggle_pull") or {}).items():
             waggle_pull[name] += value
     woof_push = sum_woof_push(event.get("woof_push") for event in traffic.values())
-    assert set(traffic) == nodes, f"missing host traffic in {path}"
+    # A host that crashed before a round's traffic count started reports nothing for it.
+    assert nodes - crashing <= set(traffic) <= nodes, f"missing host traffic in {path}"
     assert set(release) == proofs, f"missing producers in {path}"
     assert all((p, s, p) in completion for s, p in proofs), f"missing local proof in {path}"
     origin = min(release.values())
@@ -294,13 +347,14 @@ def summarize_round(path, settings, round_, events):
         first[node][subnet] = min(first[node].get(subnet, math.inf), ms)
         if node != producer:
             deliveries.append(ms - release[subnet, producer])
-    ready = {node: max(times.values()) - origin for node, times in first.items() if set(times) == subnets}
+    ready = {node: max(times.values()) - origin for node, times in first.items()
+             if node in honest and set(times) == subnets}
     name = "receivers.csv" if round_ == 0 else f"receivers-round{round_}.csv"
     with (path / name).open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["node_id", "ready_ms", "subnets_received", "quic_stream_bytes_sent", "connected_peers"])
-        writer.writerows((node, ready.get(node), len(first[node]), traffic[node]["bytes"], traffic[node]["peers"])
-                         for node in sorted(nodes))
+        writer.writerows((node, ready.get(node), len(first[node]), traffic.get(node, {}).get("bytes"),
+                          traffic.get(node, {}).get("peers")) for node in sorted(nodes))
     sent = sum(t["bytes"] for t in traffic.values())
     assert sum(len(n["seed_addrs"]) for n in network["nodes"]) == len(network["edges"])
     return {"mode": settings["mode"], "round": round_, "release_ms": origin, "seed": exp["geo_seed"], "nodes": len(nodes), "proofs": len(proofs),
@@ -310,7 +364,8 @@ def summarize_round(path, settings, round_, events):
             "ready_p50_ms": percentile(ready.values(), .50), "ready_p95_ms": percentile(ready.values(), .95),
             "ready_p99_ms": percentile(ready.values(), .99), "ready_last_ms": max(ready.values(), default=None),
             "proof_p95_ms": percentile(deliveries, .95),
-            "held_k": held_k(nodes, subnets, completion, release, settings["producers"]),
+            "held_k": held_k(honest, subnets, completion, release, settings["producers"]),
+            **({"faults": fault_summary(settings, faults or {}, honest)} if honest != nodes else {}),
             "ready_by_ms": {ms: sum(at <= ms for at in ready.values()) for ms in DEADLINES},
             "quic_stream_bytes": sent, "mean_sent_bytes": sent / len(nodes),
             "bytes_over_one_copy_per_delivery": sent / (len(proofs) * (len(nodes) - 1) * exp["aggregate_proof_bytes"]),
@@ -349,6 +404,14 @@ def build_parser():
                         help="WOOF: how long a relay pushes after its first piece of a proof (binary default 250)")
     parser.add_argument("--aggregator-delay-ms", type=int, default=0,
                         help="Staggered aggregators (pq spec): position p in a subnet's roster releases p * this later")
+    parser.add_argument("--withholders", type=float, nargs="?", const=1.0, default=0.0, metavar="PERCENT",
+                        help="Waggle arms: this share of the hosts (1%% when no value is given) advertise proofs "
+                             "but never send them; producers are never chosen")
+    parser.add_argument("--crashes", type=float, nargs="?", const=1.0, default=0.0, metavar="PERCENT",
+                        help="This share of the hosts (1%% when no value is given) crash silently at "
+                             "--crash-offset-ms and stay gone; producers are never chosen")
+    parser.add_argument("--crash-offset-ms", type=int, default=1000,
+                        help="When the crashing hosts stop, counted from the last round's first release")
     parser.add_argument("--commitment-lead-ms", type=int, default=500,
                         help="Start of the traffic count before the release; no arm sends a commitment ahead")
     parser.add_argument("--rounds", type=int, default=1,
@@ -386,6 +449,11 @@ def main():
             and 0 <= args.commitment_lead_ms < args.release_ms
             and args.release_ms + (args.rounds - 1) * args.slot_ms < args.seconds * 1000 - latest_offset(args)):
         parser.error("invalid proof or timing parameters")
+    if not (0 <= args.withholders <= 50 and 0 <= args.crashes <= 50
+            and (not args.crashes or 0 < crash_ms(args) < args.seconds * 1000)):
+        parser.error("invalid fault parameters")
+    if args.withholders and set(args.modes) - set(WAGGLE_MODES):
+        parser.error("--withholders needs --modes from " + " ".join(WAGGLE_MODES))
     if args.native_binary:
         args.native_binary = args.native_binary.resolve()
         if args.build or not args.native_binary.is_file():

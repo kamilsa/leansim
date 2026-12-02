@@ -77,6 +77,16 @@ pub struct Settings {
     /// its pieces, in ms.
     #[serde(default = "default_request_delay_ms")]
     waggle_request_delay_ms: u64,
+    /// Waggle arms only: hosts that hold proofs back. They receive, advertise and
+    /// request as any host does but never send a piece or a proof to a peer.
+    #[serde(default)]
+    withholders: Vec<u32>,
+    /// Hosts that crash `crash_ms` after their start: they stop without a word, as a
+    /// churny host of the signature runs does, and stay gone.
+    #[serde(default)]
+    crashing: Vec<u32>,
+    #[serde(default)]
+    crash_ms: u64,
 }
 
 fn default_fanout() -> u8 {
@@ -144,6 +154,32 @@ impl Settings {
         (0..self.rounds)
             .map(|round| self.round_start(round) - self.commitment_lead_ms)
             .collect()
+    }
+
+    /// When `node_id` crashes, if it does.
+    fn crash_at(&self, node_id: u32) -> Option<u64> {
+        self.crashing.contains(&node_id).then_some(self.crash_ms)
+    }
+
+    /// Faulty hosts produce no proof, so every proof of the roster is released, and
+    /// only the Waggle arms know how to hold a proof back.
+    fn check_faults(&self, run_ms: u64) -> Result<()> {
+        ensure!(
+            self.withholders.is_empty()
+                || matches!(self.mode, Mode::Waggle | Mode::AnnouncePullWaggle),
+            "only the Waggle arms have withholders"
+        );
+        ensure!(
+            self.producers.iter().all(|p| {
+                !self.withholders.contains(&p.producer) && !self.crashing.contains(&p.producer)
+            }),
+            "a producer cannot withhold or crash"
+        );
+        ensure!(
+            self.crashing.is_empty() || (0 < self.crash_ms && self.crash_ms < run_ms),
+            "hosts must crash during the run"
+        );
+        Ok(())
     }
 }
 
@@ -472,6 +508,9 @@ pub fn run(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             < experiment.run_timeout_secs.saturating_mul(1000),
         "proof release exceeds run duration"
     );
+    settings.check_faults(experiment.run_timeout_secs.saturating_mul(1000))?;
+    // A host that crashes returns early: the runtime goes with every socket and task,
+    // so nothing more is sent, not even a connection close.
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -575,6 +614,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_oldest_first(settings.waggle_oldest_first)
             .with_ordered_pushes(settings.waggle_ordered_pushes)
             .with_request_delay(Duration::from_millis(settings.waggle_request_delay_ms))
+            .with_withholding(settings.withholders.contains(&cfg.node_id))
         }),
         waggle_pull: (settings.mode == Mode::AnnouncePullWaggle).then(|| {
             ProofWagglePull::new(
@@ -583,6 +623,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                 waggle_topic.clone(),
                 roster.iter().copied(),
             )
+            .with_withholding(settings.withholders.contains(&cfg.node_id))
         }),
     };
     let waggle_rx = swarm
@@ -607,15 +648,29 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
     let mut drive = interval_at(start + Duration::from_millis(marks[0]), DRIVE_INTERVAL);
     drive.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let waggle_proofs = settings.mode == Mode::Waggle;
+    let crash = settings.crash_at(cfg.node_id);
+    // Peers that will crash: when this host drops its connection to one shows how long
+    // the crash went unnoticed.
+    let crashing: BTreeMap<PeerId, u32> = settings
+        .crashing
+        .iter()
+        .map(|&id| (peer_id_for(id), id))
+        .collect();
     loop {
         let due = releases.first().map_or(timeout, |k| k.0);
         let due = marks.front().map_or(due, |&mark| due.min(mark));
+        let due = crash.map_or(due, |at| due.min(at));
         tokio::select! {
             biased;
             _ = sleep_until(start + Duration::from_millis(due)) => {
                 if marks.front() == Some(&due) {
                     marks.pop_front();
                     snapshots.push(counters(&run)?);
+                }
+                if crash == Some(due) {
+                    log(serde_json::json!({"event":"proof_crash", "node_id":cfg.node_id,
+                        "ms":start.elapsed().as_millis()}));
+                    break;
                 }
                 if due == timeout { break; }
                 while releases.first().is_some_and(|k| k.0 == due) {
@@ -675,6 +730,10 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                     }
                 }
                 SwarmEvent::ConnectionClosed { peer_id, connection_id, .. } => {
+                    if let Some(&peer) = crashing.get(&peer_id) {
+                        log(serde_json::json!({"event":"proof_peer_lost", "node_id":cfg.node_id,
+                            "peer":peer, "ms":start.elapsed().as_millis()}));
+                    }
                     if let Some(waggle) = &mut run.waggle {
                         waggle.disconnected(peer_id, connection_id);
                     }
@@ -697,8 +756,9 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             }
         }
     }
+    // A host that crashed reports the rounds it started, the last one up to the crash.
     ensure!(
-        snapshots.len() == settings.rounds as usize,
+        crash.is_some() || snapshots.len() == settings.rounds as usize,
         "measurement never started"
     );
     snapshots.push(counters(&run)?);
@@ -758,6 +818,9 @@ mod tests {
                 waggle_oldest_first: false,
                 waggle_ordered_pushes: false,
                 waggle_request_delay_ms: 100,
+                withholders: Vec::new(),
+                crashing: Vec::new(),
+                crash_ms: 0,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -833,6 +896,55 @@ mod tests {
             "chunks": 64, "producers": [key(0, 7), key(0, 9)], "rounds": 2, "slot_ms": 12000}))
         .unwrap();
         assert_eq!(release_schedule(&old, 9).into_iter().map(|(ms, _)| ms).collect::<Vec<_>>(), vec![6000, 18000]);
+    }
+
+    #[test]
+    fn faulty_hosts_are_named_in_the_settings_and_never_produce() {
+        let key = |subnet, producer| ProofKey { subnet, producer };
+        let settings = |mode: &str, extra: serde_json::Value| -> Settings {
+            let mut value = serde_json::json!({"mode": mode, "release_ms": 10200, "stagger_ms": 0,
+                "commitment_lead_ms": 500, "chunks": 64, "producers": [key(0, 7)],
+                "rounds": 2, "slot_ms": 12000});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(value).unwrap()
+        };
+        // Settings written before faults existed have none.
+        let old = settings("waggle", serde_json::json!({}));
+        assert!(old.withholders.is_empty() && old.crashing.is_empty());
+        assert_eq!(old.crash_at(3), None);
+        old.check_faults(40_000).unwrap();
+        // A crashing host stops at the given time; the others run on.
+        let crash = settings(
+            "waggle",
+            serde_json::json!({"crashing": [3, 5], "crash_ms": 23200}),
+        );
+        assert_eq!((crash.crash_at(3), crash.crash_at(4)), (Some(23200), None));
+        crash.check_faults(40_000).unwrap();
+        assert!(crash.check_faults(23_200).is_err());
+        // Both Waggle arms can withhold; the others cannot.
+        for (mode, ok) in [
+            ("waggle", true),
+            ("announce_pull_waggle", true),
+            ("announce_pull", false),
+            ("gossipsub", false),
+            ("eip8411", false),
+        ] {
+            let withhold = settings(mode, serde_json::json!({"withholders": [3]}));
+            assert_eq!(withhold.check_faults(40_000).is_ok(), ok, "{mode}");
+        }
+        // A producer neither withholds nor crashes, so every proof is released.
+        assert!(settings("waggle", serde_json::json!({"withholders": [7]}))
+            .check_faults(40_000)
+            .is_err());
+        assert!(settings(
+            "waggle",
+            serde_json::json!({"crashing": [7], "crash_ms": 23200})
+        )
+        .check_faults(40_000)
+        .is_err());
     }
 
     #[test]

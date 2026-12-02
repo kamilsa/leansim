@@ -53,6 +53,8 @@ pub(crate) struct Stats {
     pub announces_dropped: u64,
     /// Fetches for a proof this host does not hold; the requester times out.
     pub fetches_unanswered: u64,
+    /// Fetches for a proof this host holds back as a withholder; the requester times out.
+    pub fetches_withheld: u64,
     /// Messages refused because the peer's send queue was full.
     pub queue_full: u64,
     /// Proofs nobody here asked that peer for, or of the wrong length.
@@ -85,6 +87,8 @@ pub(crate) struct ProofWagglePull {
     active: BTreeMap<ProofKey, Fetch>,
     /// Every peer asked for each proof not yet held, timed out or not.
     asked: BTreeMap<ProofKey, BTreeSet<PeerId>>,
+    /// This host holds proofs back: it announces and fetches them but serves none.
+    withhold: bool,
     pub(crate) stats: Stats,
 }
 
@@ -116,8 +120,16 @@ impl ProofWagglePull {
             whole: BTreeMap::new(),
             active: BTreeMap::new(),
             asked: BTreeMap::new(),
+            withhold: false,
             stats: Stats::default(),
         }
+    }
+
+    /// Makes this host a withholder: it takes part as any host does, announcing what it
+    /// holds and fetching what it lacks, but never answers a fetch.
+    pub(crate) fn with_withholding(mut self, withhold: bool) -> Self {
+        self.withhold = withhold;
+        self
     }
 
     pub(crate) fn max_message_bytes(bytes: usize) -> usize {
@@ -373,6 +385,7 @@ impl ProofWagglePull {
             }
             FETCH => {
                 match self.whole.get(&key).cloned() {
+                    Some(_) if self.withhold => self.stats.fetches_withheld += 1,
                     Some(data) => {
                         if self.send(peer, message_with_proof(key, self.node_id, data)) {
                             self.stats.proofs_sent += 1;
@@ -479,6 +492,25 @@ mod tests {
         assert_eq!(h.receive(peer_id_for(1), m, Instant::now()), None);
         assert_eq!(h.stats.fetches_unanswered, 1);
         assert_eq!(h.stats.proofs_sent, 0);
+    }
+
+    #[test]
+    fn a_withholder_announces_a_proof_but_never_serves_it() {
+        for withhold in [false, true] {
+            let mut h = host(1).with_withholding(withhold);
+            let (tx, rx) = async_channel::bounded(SEND_QUEUE);
+            h.senders.insert(peer_id_for(7), tx);
+            h.release(key(0, 1), vec![0; 8]).unwrap();
+            // The peer hears of the proof either way.
+            assert_eq!(rx.try_recv().unwrap().metadata.unwrap()[0], ANNOUNCE);
+            let fetch = message(key(0, 1), FETCH, 7, None);
+            assert_eq!(h.receive(peer_id_for(7), fetch, Instant::now()), None);
+            assert_eq!(
+                (h.stats.proofs_sent, h.stats.fetches_withheld),
+                if withhold { (0, 1) } else { (1, 0) }
+            );
+            assert_eq!(rx.try_recv().is_ok(), !withhold);
+        }
     }
 
     #[test]
