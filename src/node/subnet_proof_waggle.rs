@@ -36,7 +36,9 @@ const SENT_BUCKETS: usize = 10;
 /// How long after its first verified piece of a proof a relay keeps pushing, unless a
 /// run sets another value. The producer always pushes.
 pub(crate) const DEFAULT_PUSH_WINDOW: Duration = Duration::from_millis(250);
-const REQUEST_DELAY: Duration = Duration::from_millis(100);
+/// How long after first hearing of a proof a host waits before requesting its pieces,
+/// so pushed pieces can arrive first, unless a run sets another value.
+pub(crate) const DEFAULT_REQUEST_DELAY: Duration = Duration::from_millis(100);
 const ANNOUNCE_INTERVAL: Duration = Duration::from_millis(50);
 const QUEUE_RETRY: Duration = Duration::from_millis(100);
 pub(super) const DRIVE_INTERVAL: Duration = Duration::from_millis(25);
@@ -167,6 +169,8 @@ struct Proof {
     relay_pushes: bool,
     /// When this host first heard of the proof.
     registered: Instant,
+    /// No piece is requested before `registered + request_delay`.
+    request_delay: Duration,
     first_chunk: Option<Instant>,
     producer: bool,
     have: Bitmap,
@@ -200,6 +204,7 @@ impl Proof {
             push_window,
             relay_pushes: true,
             registered: now,
+            request_delay: DEFAULT_REQUEST_DELAY,
             first_chunk: None,
             producer,
             have: Bitmap::default(),
@@ -347,7 +352,7 @@ impl Proof {
 
     fn nudge_pull(&mut self, now: Instant) {
         if self.received < self.slots.len() {
-            let earliest = now.max(self.registered + REQUEST_DELAY);
+            let earliest = now.max(self.registered + self.request_delay);
             self.pull_at = Some(self.pull_at.map_or(earliest, |at| at.min(earliest)));
         }
     }
@@ -513,6 +518,8 @@ pub(crate) struct ProofWaggle {
     oldest_first: bool,
     /// Relay pushes only for the earliest unfinished proof of each committee.
     ordered_pushes: bool,
+    /// How long after first hearing of a proof this host waits before requesting pieces.
+    request_delay: Duration,
     rng: StdRng,
     keypair: Keypair,
     /// Proofs this host accepts, with the key that must sign each commitment.
@@ -540,6 +547,7 @@ impl ProofWaggle {
             push_window: DEFAULT_PUSH_WINDOW,
             oldest_first: false,
             ordered_pushes: false,
+            request_delay: DEFAULT_REQUEST_DELAY,
             topic,
             rng: StdRng::seed_from_u64(seed ^ u64::from(node_id)),
             keypair: node_keypair(node_id),
@@ -581,6 +589,13 @@ impl ProofWaggle {
         self
     }
 
+    /// Waits `delay` after first hearing of a proof before requesting its pieces, instead
+    /// of the default.
+    pub(crate) fn with_request_delay(mut self, delay: Duration) -> Self {
+        self.request_delay = delay;
+        self
+    }
+
     /// Whether `key` is the unfinished proof of its committee that this host heard of first.
     fn is_turn(&self, key: ProofKey) -> bool {
         let Some(proof) = self.proofs.get(&key) else {
@@ -619,9 +634,9 @@ impl ProofWaggle {
     fn proof(&mut self, key: ProofKey) -> Option<&mut Proof> {
         let producer_key = self.roster.get(&key)?;
         let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
-        let window = self.push_window;
+        let (window, delay) = (self.push_window, self.request_delay);
         Some(self.proofs.entry(key).or_insert_with(|| {
-            Proof::new(
+            let mut proof = Proof::new(
                 key,
                 producer_key.clone(),
                 count,
@@ -629,7 +644,9 @@ impl ProofWaggle {
                 producer,
                 fanout,
                 window,
-            )
+            );
+            proof.request_delay = delay;
+            proof
         }))
     }
 
@@ -1075,6 +1092,45 @@ mod tests {
                 "{window_ms} ms window, piece at {late_ms} ms"
             );
         }
+    }
+
+    #[test]
+    fn a_host_requests_pieces_only_after_its_request_delay() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (root, chunks) = pieces(key, &[7; 64], 4);
+        let now = Instant::now();
+        for (delay_ms, expected_ms) in [(100, 100), (0, 0)] {
+            let mut proof = Proof::new(
+                key,
+                node_keypair(2).public(),
+                4,
+                now,
+                false,
+                DEFAULT_FANOUT,
+                DEFAULT_PUSH_WINDOW,
+            );
+            proof.request_delay = Duration::from_millis(delay_ms);
+            let senders = BTreeMap::new();
+            let mut rng = StdRng::seed_from_u64(9);
+            // The first piece arrives as the host hears of the proof; the rest must be pulled.
+            proof.receive(
+                PeerId::random(),
+                chunk(Some(2), root, &chunks[0]),
+                &senders,
+                64,
+                now,
+                &mut rng,
+            );
+            assert_eq!(
+                proof.pull_at,
+                Some(now + Duration::from_millis(expected_ms)),
+                "{delay_ms} ms delay"
+            );
+        }
+        assert_eq!(DEFAULT_REQUEST_DELAY, Duration::from_millis(100));
     }
 
     #[test]

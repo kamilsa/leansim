@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
 use super::subnet_proof_waggle::{
-    ProofWaggle, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DRIVE_INTERVAL,
+    ProofWaggle, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DEFAULT_REQUEST_DELAY, DRIVE_INTERVAL,
 };
 use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
 use super::subnet_proofs::{
@@ -73,10 +73,18 @@ pub struct Settings {
     /// WOOF only: per committee, relays push on only pieces of the earliest unfinished proof.
     #[serde(default)]
     waggle_ordered_pushes: bool,
+    /// WOOF only: how long a host waits after first hearing of a proof before requesting
+    /// its pieces, in ms.
+    #[serde(default = "default_request_delay_ms")]
+    waggle_request_delay_ms: u64,
 }
 
 fn default_fanout() -> u8 {
     DEFAULT_FANOUT
+}
+
+fn default_request_delay_ms() -> u64 {
+    u64::try_from(DEFAULT_REQUEST_DELAY.as_millis()).expect("small")
 }
 
 fn default_push_window_ms() -> u64 {
@@ -566,6 +574,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_push_window(Duration::from_millis(settings.waggle_push_window_ms))
             .with_oldest_first(settings.waggle_oldest_first)
             .with_ordered_pushes(settings.waggle_ordered_pushes)
+            .with_request_delay(Duration::from_millis(settings.waggle_request_delay_ms))
         }),
         waggle_pull: (settings.mode == Mode::AnnouncePullWaggle).then(|| {
             ProofWagglePull::new(
@@ -748,6 +757,7 @@ mod tests {
                 waggle_push_window_ms: 250,
                 waggle_oldest_first: false,
                 waggle_ordered_pushes: false,
+                waggle_request_delay_ms: 100,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -789,6 +799,7 @@ mod tests {
         assert_eq!(old.waggle_fanout, DEFAULT_FANOUT);
         assert_eq!(old.waggle_push_window_ms, 250);
         assert!(!old.waggle_oldest_first && !old.waggle_ordered_pushes);
+        assert_eq!(old.waggle_request_delay_ms, 100);
     }
 
     #[test]
