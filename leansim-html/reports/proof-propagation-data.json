@@ -1,15 +1,11 @@
 {
- "about": "Numbers behind proof-propagation-report.html. Two proof rounds a slot apart; the report shows round 2. Times are seconds from the round's release.",
+ "about": "Numbers behind proof-propagation-report.html. Times are seconds from the release.",
  "setup": {
   "hosts": 3713,
   "committees": 16,
   "proof_bytes": 200000,
   "root_signature_bytes": 2400,
-  "release_ms": [
-   6000,
-   18000
-  ],
-  "slot_ms": 12000,
+  "release_ms": 18000,
   "seconds": 40,
   "binary_sha256_prefix": "fdbd667ee63d5e6b",
   "one_copy_mb_per_host": {
@@ -19,12 +15,11 @@
   }
  },
  "columns": {
-  "round": "1 = proofs released at 6 s, 2 = new proofs from the same producers released at 18 s",
-  "p50/p95/p99/last": "seconds from the round's release until a host holds a complete proof for every committee",
-  "all_p95": "seconds until 95% of hosts hold every proof of the round, not one per committee",
-  "by4": "hosts ready 4 s after the round's release",
+  "p50/p95/p99/last": "seconds from the release until a host holds a complete proof for every committee",
+  "all_p95": "seconds until 95% of hosts hold every proof, not one per committee",
+  "by4": "hosts ready 4 s after the release",
   "ready": "hosts ready by the end of the run",
-  "mb": "MB written to QUIC streams per host from 0.5 s before the round's release to 0.5 s before the next (or the end)",
+  "mb": "MB written to QUIC streams per host from 0.5 s before the release to the end of the run",
   "overhead_kb_per_proof": "kB per host and proof above one copy of the proof, from the same bytes",
   "mesh": "GossipSub mesh low/target/high; null where no GossipSub mesh is used",
   "deliveries/possible": "complete proofs received by hosts other than their producer",
@@ -407,25 +402,6 @@
  "rows": [
   {
    "strategy": "announce_pull",
-   "round": 1,
-   "copies": 1,
-   "seed": 42,
-   "mesh": null,
-   "p50": 2.996,
-   "p95": 3.815,
-   "p99": 4.212,
-   "last": 5.116,
-   "by4": 3621,
-   "ready": 3713,
-   "mb": 3.276902959332076,
-   "deliveries": 59392,
-   "possible": 59392,
-   "all_p95": 3.815,
-   "overhead_kb_per_proof": 4.860299757608387
-  },
-  {
-   "strategy": "announce_pull",
-   "round": 2,
    "copies": 1,
    "seed": 42,
    "mesh": null,
@@ -443,25 +419,6 @@
   },
   {
    "strategy": "announce_pull",
-   "round": 1,
-   "copies": 1,
-   "seed": 43,
-   "mesh": null,
-   "p50": 2.787,
-   "p95": 3.617,
-   "p99": 3.94,
-   "last": 4.42,
-   "by4": 3690,
-   "ready": 3713,
-   "mb": 3.276262903312685,
-   "deliveries": 59392,
-   "possible": 59392,
-   "all_p95": 3.617,
-   "overhead_kb_per_proof": 4.820296256396425
-  },
-  {
-   "strategy": "announce_pull",
-   "round": 2,
    "copies": 1,
    "seed": 43,
    "mesh": null,
@@ -479,25 +436,6 @@
   },
   {
    "strategy": "announce_pull",
-   "round": 1,
-   "copies": 2,
-   "seed": 42,
-   "mesh": null,
-   "p50": 2.475,
-   "p95": 3.353,
-   "p99": 3.699,
-   "last": 5.113,
-   "by4": 3700,
-   "ready": 3713,
-   "mb": 6.553805918664152,
-   "deliveries": 118784,
-   "possible": 118784,
-   "all_p95": 4.237,
-   "overhead_kb_per_proof": 4.860299757608387
-  },
-  {
-   "strategy": "announce_pull",
-   "round": 2,
    "copies": 2,
    "seed": 42,
    "mesh": null,
@@ -515,25 +453,6 @@
   },
   {
    "strategy": "announce_pull",
-   "round": 1,
-   "copies": 2,
-   "seed": 43,
-   "mesh": null,
-   "p50": 2.284,
-   "p95": 3.41,
-   "p99": 3.834,
-   "last": 5.146,
-   "by4": 3695,
-   "ready": 3713,
-   "mb": 6.55252580662537,
-   "deliveries": 118784,
-   "possible": 118784,
-   "all_p95": 3.959,
-   "overhead_kb_per_proof": 4.820296256396425
-  },
-  {
-   "strategy": "announce_pull",
-   "round": 2,
    "copies": 2,
    "seed": 43,
    "mesh": null,
@@ -551,25 +470,6 @@
   },
   {
    "strategy": "announce_pull",
-   "round": 1,
-   "copies": 4,
-   "seed": 42,
-   "mesh": null,
-   "p50": 2.122,
-   "p95": 3.277,
-   "p99": 3.784,
-   "last": 6.428,
-   "by4": 3687,
-   "ready": 3713,
-   "mb": 13.107593809049286,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 6.244,
-   "overhead_kb_per_proof": 4.860018065748707
-  },
-  {
-   "strategy": "announce_pull",
-   "round": 2,
    "copies": 4,
    "seed": 42,
    "mesh": null,
@@ -587,25 +487,6 @@
   },
   {
    "strategy": "announce_pull",
-   "round": 1,
-   "copies": 4,
-   "seed": 43,
-   "mesh": null,
-   "p50": 2.133,
-   "p95": 3.278,
-   "p99": 3.607,
-   "last": 4.347,
-   "by4": 3710,
-   "ready": 3713,
-   "mb": 13.10502721761379,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 4.801,
-   "overhead_kb_per_proof": 4.819915074569086
-  },
-  {
-   "strategy": "announce_pull",
-   "round": 2,
    "copies": 4,
    "seed": 43,
    "mesh": null,
@@ -623,25 +504,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 1,
-   "seed": 42,
-   "mesh": "4/8/12",
-   "p50": 2.295,
-   "p95": 3.162,
-   "p99": 3.498,
-   "last": 4.097,
-   "by4": 3710,
-   "ready": 3713,
-   "mb": 22.908238383786696,
-   "deliveries": 59392,
-   "possible": 59392,
-   "all_p95": 3.162,
-   "overhead_kb_per_proof": 1231.8187637860221
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 1,
    "seed": 42,
    "mesh": "4/8/12",
@@ -659,25 +521,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 1,
-   "seed": 43,
-   "mesh": "4/8/12",
-   "p50": 2.278,
-   "p95": 3.07,
-   "p99": 3.473,
-   "last": 3.985,
-   "by4": 3713,
-   "ready": 3713,
-   "mb": 22.655678299757607,
-   "deliveries": 59392,
-   "possible": 59392,
-   "all_p95": 3.07,
-   "overhead_kb_per_proof": 1216.033758534204
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 1,
    "seed": 43,
    "mesh": "4/8/12",
@@ -695,25 +538,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 2,
-   "seed": 42,
-   "mesh": "4/8/12",
-   "p50": 2.292,
-   "p95": 3.372,
-   "p99": 3.97,
-   "last": 5.276,
-   "by4": 3678,
-   "ready": 3713,
-   "mb": 45.82326709210881,
-   "deliveries": 118784,
-   "possible": 118784,
-   "all_p95": 4.326,
-   "overhead_kb_per_proof": 1232.0309614277537
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 2,
    "seed": 42,
    "mesh": "4/8/12",
@@ -731,25 +555,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 2,
-   "seed": 43,
-   "mesh": "4/8/12",
-   "p50": 2.388,
-   "p95": 3.532,
-   "p99": 4.233,
-   "last": 7.404,
-   "by4": 3645,
-   "ready": 3713,
-   "mb": 45.79647241287368,
-   "deliveries": 118784,
-   "possible": 118784,
-   "all_p95": 4.313,
-   "overhead_kb_per_proof": 1231.1936277016562
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 2,
    "seed": 43,
    "mesh": "4/8/12",
@@ -767,25 +572,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 4,
-   "seed": 42,
-   "mesh": "3/4/6",
-   "p50": 2.568,
-   "p95": 4.217,
-   "p99": 5.24,
-   "last": 7.331,
-   "by4": 3464,
-   "ready": 3713,
-   "mb": 71.94643971343928,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 7.568,
-   "overhead_kb_per_proof": 924.2169853218422
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 4,
    "seed": 42,
    "mesh": "3/4/6",
@@ -803,25 +589,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 4,
-   "seed": 43,
-   "mesh": "3/4/6",
-   "p50": 2.654,
-   "p95": 4.327,
-   "p99": 5.44,
-   "last": 9.682,
-   "by4": 3400,
-   "ready": 3713,
-   "mb": 71.9393417586857,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 7.635,
-   "overhead_kb_per_proof": 924.1060797788176
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 4,
    "seed": 43,
    "mesh": "3/4/6",
@@ -839,25 +606,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 4,
-   "seed": 42,
-   "mesh": "4/8/12",
-   "p50": 2.27,
-   "p95": 3.664,
-   "p99": 4.673,
-   "last": 6.778,
-   "by4": 3609,
-   "ready": 3713,
-   "mb": 91.44104927767303,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 7.511,
-   "overhead_kb_per_proof": 1228.8202597629947
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 4,
    "seed": 42,
    "mesh": "4/8/12",
@@ -875,25 +623,6 @@
   },
   {
    "strategy": "gossipsub",
-   "round": 1,
-   "copies": 4,
-   "seed": 43,
-   "mesh": "4/8/12",
-   "p50": 2.379,
-   "p95": 3.983,
-   "p99": 5.288,
-   "last": 8.456,
-   "by4": 3535,
-   "ready": 3713,
-   "mb": 89.86745535712362,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 7.313,
-   "overhead_kb_per_proof": 1204.23285475441
-  },
-  {
-   "strategy": "gossipsub",
-   "round": 2,
    "copies": 4,
    "seed": 43,
    "mesh": "4/8/12",
@@ -911,25 +640,6 @@
   },
   {
    "strategy": "pieces",
-   "round": 1,
-   "copies": 4,
-   "seed": 42,
-   "mesh": "3/4/6",
-   "p50": 6.485,
-   "p95": 11.05,
-   "p99": 14.324,
-   "last": 31.953,
-   "by4": 738,
-   "ready": 3711,
-   "mb": 108.93678030702935,
-   "deliveries": 237465,
-   "possible": 237568,
-   "all_p95": 18.08,
-   "overhead_kb_per_proof": 1502.1910570966872
-  },
-  {
-   "strategy": "pieces",
-   "round": 2,
    "copies": 4,
    "seed": 42,
    "mesh": "3/4/6",
@@ -947,25 +657,6 @@
   },
   {
    "strategy": "pieces",
-   "round": 1,
-   "copies": 4,
-   "seed": 43,
-   "mesh": "3/4/6",
-   "p50": 6.731,
-   "p95": 11.338,
-   "p99": 13.869,
-   "last": 30.244,
-   "by4": 677,
-   "ready": 3712,
-   "mb": 108.70063356207918,
-   "deliveries": 237525,
-   "possible": 237568,
-   "all_p95": 17.529,
-   "overhead_kb_per_proof": 1498.5012642068407
-  },
-  {
-   "strategy": "pieces",
-   "round": 2,
    "copies": 4,
    "seed": 43,
    "mesh": "3/4/6",
@@ -983,27 +674,6 @@
   },
   {
    "strategy": "waggle",
-   "round": 1,
-   "copies": 1,
-   "seed": 42,
-   "mesh": null,
-   "p50": 1.461,
-   "p95": 1.828,
-   "p99": 2.106,
-   "last": 2.351,
-   "by4": 3713,
-   "ready": 3713,
-   "mb": 5.517865777538379,
-   "deliveries": 59392,
-   "possible": 59392,
-   "all_p95": 1.828,
-   "overhead_kb_per_proof": 144.92047589550228,
-   "messages_signed": 765575,
-   "messages_unsigned": 4525494
-  },
-  {
-   "strategy": "waggle",
-   "round": 2,
    "copies": 1,
    "seed": 42,
    "mesh": null,
@@ -1023,27 +693,6 @@
   },
   {
    "strategy": "waggle",
-   "round": 1,
-   "copies": 1,
-   "seed": 43,
-   "mesh": null,
-   "p50": 1.442,
-   "p95": 1.834,
-   "p99": 2.09,
-   "last": 2.367,
-   "by4": 3713,
-   "ready": 3713,
-   "mb": 5.490479276057097,
-   "deliveries": 59392,
-   "possible": 59392,
-   "all_p95": 1.834,
-   "overhead_kb_per_proof": 143.2088195529222,
-   "messages_signed": 756918,
-   "messages_unsigned": 4511228
-  },
-  {
-   "strategy": "waggle",
-   "round": 2,
    "copies": 1,
    "seed": 43,
    "mesh": null,
@@ -1063,27 +712,6 @@
   },
   {
    "strategy": "waggle",
-   "round": 1,
-   "copies": 2,
-   "seed": 42,
-   "mesh": null,
-   "p50": 1.797,
-   "p95": 2.094,
-   "p99": 2.392,
-   "last": 2.641,
-   "by4": 3713,
-   "ready": 3713,
-   "mb": 10.76148586803124,
-   "deliveries": 118784,
-   "possible": 118784,
-   "all_p95": 2.235,
-   "overhead_kb_per_proof": 136.3502981753299,
-   "messages_signed": 1393510,
-   "messages_unsigned": 8863515
-  },
-  {
-   "strategy": "waggle",
-   "round": 2,
    "copies": 2,
    "seed": 42,
    "mesh": null,
@@ -1103,27 +731,6 @@
   },
   {
    "strategy": "waggle",
-   "round": 1,
-   "copies": 2,
-   "seed": 43,
-   "mesh": null,
-   "p50": 1.793,
-   "p95": 2.092,
-   "p99": 2.378,
-   "last": 2.616,
-   "by4": 3713,
-   "ready": 3713,
-   "mb": 10.711820719903043,
-   "deliveries": 118784,
-   "possible": 118784,
-   "all_p95": 2.219,
-   "overhead_kb_per_proof": 134.79826229632368,
-   "messages_signed": 1375239,
-   "messages_unsigned": 8842830
-  },
-  {
-   "strategy": "waggle",
-   "round": 2,
    "copies": 2,
    "seed": 43,
    "mesh": null,
@@ -1143,27 +750,6 @@
   },
   {
    "strategy": "waggle",
-   "round": 1,
-   "copies": 4,
-   "seed": 42,
-   "mesh": null,
-   "p50": 2.659,
-   "p95": 3.105,
-   "p99": 3.311,
-   "last": 3.64,
-   "by4": 3713,
-   "ready": 3713,
-   "mb": 23.220372975491518,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 3.458,
-   "overhead_kb_per_proof": 162.87219254140857,
-   "messages_signed": 2510492,
-   "messages_unsigned": 19691037
-  },
-  {
-   "strategy": "waggle",
-   "round": 2,
    "copies": 4,
    "seed": 42,
    "mesh": null,
@@ -1183,27 +769,6 @@
   },
   {
    "strategy": "waggle",
-   "round": 1,
-   "copies": 4,
-   "seed": 43,
-   "mesh": null,
-   "p50": 2.658,
-   "p95": 3.095,
-   "p99": 3.299,
-   "last": 3.696,
-   "by4": 3713,
-   "ready": 3713,
-   "mb": 23.118057650148128,
-   "deliveries": 237568,
-   "possible": 237568,
-   "all_p95": 3.436,
-   "overhead_kb_per_proof": 161.2735155829181,
-   "messages_signed": 2496558,
-   "messages_unsigned": 19612511
-  },
-  {
-   "strategy": "waggle",
-   "round": 2,
    "copies": 4,
    "seed": 43,
    "mesh": null,
@@ -1223,14 +788,10 @@
   }
  ],
  "staggered": {
-  "about": "Section 5: staggered aggregators as in consensus-specs pq (get_aggregate_due_ms). Four producers per committee; position p broadcasts 7.2 + 0.6 p s into the slot (schedule \"stagger\"), or all at 7.2 s (\"together\"). Hosts start at 0, slot 1 at 3 s, slot 2 at 15 s; only slot 2 is given. Times are seconds from position 0's broadcast in slot 2 (22.2 s from host start).",
+  "about": "Section 4: staggered aggregators as in consensus-specs pq (get_aggregate_due_ms). Four producers per committee; position p broadcasts 7.2 + 0.6 p s into the slot (schedule \"stagger\"), or all at 7.2 s (\"together\"). Times are seconds from position 0's broadcast.",
   "setup": {
-   "warmup_ms": 3000,
    "slot_ms": 12000,
-   "position0_release_ms": [
-    10200,
-    22200
-   ],
+   "position0_release_ms": 22200,
    "aggregator_delay_ms": 600,
    "copies": 4,
    "seconds": 40,
@@ -1693,7 +1254,7 @@
   ]
  },
  "announce_pull_waggle": {
-  "about": "Section 6: announce and pull over request-response and over one Waggle topic, under section 5's staggered schedule ('rows', seconds from position 0's broadcast) and with all four producers together at 6 s and 18 s ('together', seconds from the broadcast; also WOOF from section 4's runs). held_k as in 'staggered'.",
+  "about": "Section 5: announce and pull over request-response and over one Waggle topic, under section 4's staggered schedule ('rows', seconds from position 0's broadcast) and with all four producers together ('together', seconds from the broadcast; also WOOF from section 3's runs). held_k as in 'staggered'.",
   "setup": {
    "branch": "feature/waggle-announce-pull",
    "commit": "c513d26",
@@ -1702,43 +1263,12 @@
    "waggle_send_queue": 1024,
    "copies": 4,
    "aggregator_delay_ms": 600,
-   "position0_release_ms": [
-    10200,
-    22200
-   ]
+   "position0_release_ms": 22200
   },
   "rows": [
    {
     "mode": "announce_pull",
     "seed": 42,
-    "slot": 1,
-    "mb": 13.1076,
-    "k1": {
-     "p50": 2.604,
-     "p95": 3.606,
-     "last": 5.081
-    },
-    "k2": {
-     "p50": 3.269,
-     "p95": 4.121,
-     "last": 5.579
-    },
-    "k3": {
-     "p50": 3.836,
-     "p95": 4.68,
-     "last": 6.094
-    },
-    "k4": {
-     "p50": 4.592,
-     "p95": 5.485,
-     "last": 7.769
-    },
-    "waggle_pull": null
-   },
-   {
-    "mode": "announce_pull",
-    "seed": 42,
-    "slot": 2,
     "mb": 13.1164,
     "k1": {
      "p50": 1.869,
@@ -1765,44 +1295,6 @@
    {
     "mode": "announce_pull_waggle",
     "seed": 42,
-    "slot": 1,
-    "mb": 12.8378,
-    "k1": {
-     "p50": 2.1,
-     "p95": 2.993,
-     "last": 4.175
-    },
-    "k2": {
-     "p50": 2.675,
-     "p95": 3.613,
-     "last": 4.755
-    },
-    "k3": {
-     "p50": 3.286,
-     "p95": 4.173,
-     "last": 5.724
-    },
-    "k4": {
-     "p50": 4.13,
-     "p95": 5.067,
-     "last": 6.543
-    },
-    "waggle_pull": {
-     "announces_dropped": 0,
-     "announces_sent": 7955968,
-     "duplicate_proofs": 0,
-     "fetch_timeouts": 0,
-     "fetches_sent": 237568,
-     "fetches_unanswered": 0,
-     "proofs_rejected": 0,
-     "proofs_sent": 237568,
-     "queue_full": 0
-    }
-   },
-   {
-    "mode": "announce_pull_waggle",
-    "seed": 42,
-    "slot": 2,
     "mb": 12.8378,
     "k1": {
      "p50": 1.382,
@@ -1839,34 +1331,6 @@
    {
     "mode": "announce_pull",
     "seed": 43,
-    "slot": 1,
-    "mb": 13.105,
-    "k1": {
-     "p50": 2.519,
-     "p95": 3.572,
-     "last": 4.516
-    },
-    "k2": {
-     "p50": 3.18,
-     "p95": 4.047,
-     "last": 5.319
-    },
-    "k3": {
-     "p50": 3.801,
-     "p95": 4.652,
-     "last": 6.187
-    },
-    "k4": {
-     "p50": 4.518,
-     "p95": 5.28,
-     "last": 6.41
-    },
-    "waggle_pull": null
-   },
-   {
-    "mode": "announce_pull",
-    "seed": 43,
-    "slot": 2,
     "mb": 13.1138,
     "k1": {
      "p50": 1.835,
@@ -1893,44 +1357,6 @@
    {
     "mode": "announce_pull_waggle",
     "seed": 43,
-    "slot": 1,
-    "mb": 12.8375,
-    "k1": {
-     "p50": 2.028,
-     "p95": 2.924,
-     "last": 3.917
-    },
-    "k2": {
-     "p50": 2.702,
-     "p95": 3.485,
-     "last": 4.543
-    },
-    "k3": {
-     "p50": 3.328,
-     "p95": 4.097,
-     "last": 5.246
-    },
-    "k4": {
-     "p50": 4.076,
-     "p95": 4.888,
-     "last": 6.015
-    },
-    "waggle_pull": {
-     "announces_dropped": 0,
-     "announces_sent": 7888512,
-     "duplicate_proofs": 0,
-     "fetch_timeouts": 0,
-     "fetches_sent": 237568,
-     "fetches_unanswered": 0,
-     "proofs_rejected": 0,
-     "proofs_sent": 237568,
-     "queue_full": 0
-    }
-   },
-   {
-    "mode": "announce_pull_waggle",
-    "seed": 43,
-    "slot": 2,
     "mb": 12.8375,
     "k1": {
      "p50": 1.433,
@@ -1969,34 +1395,6 @@
    {
     "mode": "announce_pull",
     "seed": 42,
-    "slot": 1,
-    "mb": 13.1076,
-    "k1": {
-     "p50": 2.122,
-     "p95": 3.277,
-     "last": 6.428
-    },
-    "k2": {
-     "p50": 2.678,
-     "p95": 3.808,
-     "last": 6.85
-    },
-    "k3": {
-     "p50": 3.389,
-     "p95": 4.895,
-     "last": 8.778
-    },
-    "k4": {
-     "p50": 4.103,
-     "p95": 6.244,
-     "last": 10.491
-    },
-    "waggle_pull": null
-   },
-   {
-    "mode": "announce_pull",
-    "seed": 42,
-    "slot": 2,
     "mb": 13.1163,
     "k1": {
      "p50": 1.426,
@@ -2023,44 +1421,6 @@
    {
     "mode": "announce_pull_waggle",
     "seed": 42,
-    "slot": 1,
-    "mb": 12.8378,
-    "k1": {
-     "p50": 1.713,
-     "p95": 2.736,
-     "last": 4.095
-    },
-    "k2": {
-     "p50": 2.186,
-     "p95": 3.221,
-     "last": 5.197
-    },
-    "k3": {
-     "p50": 2.824,
-     "p95": 4.084,
-     "last": 6.423
-    },
-    "k4": {
-     "p50": 3.675,
-     "p95": 4.833,
-     "last": 10.608
-    },
-    "waggle_pull": {
-     "announces_dropped": 0,
-     "announces_sent": 7955968,
-     "duplicate_proofs": 0,
-     "fetch_timeouts": 0,
-     "fetches_sent": 237568,
-     "fetches_unanswered": 0,
-     "proofs_rejected": 0,
-     "proofs_sent": 237568,
-     "queue_full": 0
-    }
-   },
-   {
-    "mode": "announce_pull_waggle",
-    "seed": 42,
-    "slot": 2,
     "mb": 12.8378,
     "k1": {
      "p50": 1.115,
@@ -2097,34 +1457,6 @@
    {
     "mode": "announce_pull",
     "seed": 43,
-    "slot": 1,
-    "mb": 13.105,
-    "k1": {
-     "p50": 2.133,
-     "p95": 3.278,
-     "last": 4.347
-    },
-    "k2": {
-     "p50": 2.729,
-     "p95": 3.775,
-     "last": 6.347
-    },
-    "k3": {
-     "p50": 3.268,
-     "p95": 4.379,
-     "last": 7.601
-    },
-    "k4": {
-     "p50": 3.739,
-     "p95": 4.801,
-     "last": 7.839
-    },
-    "waggle_pull": null
-   },
-   {
-    "mode": "announce_pull",
-    "seed": 43,
-    "slot": 2,
     "mb": 13.1136,
     "k1": {
      "p50": 1.484,
@@ -2151,44 +1483,6 @@
    {
     "mode": "announce_pull_waggle",
     "seed": 43,
-    "slot": 1,
-    "mb": 12.8375,
-    "k1": {
-     "p50": 1.728,
-     "p95": 2.73,
-     "last": 4.145
-    },
-    "k2": {
-     "p50": 2.202,
-     "p95": 3.272,
-     "last": 4.771
-    },
-    "k3": {
-     "p50": 2.725,
-     "p95": 3.835,
-     "last": 5.288
-    },
-    "k4": {
-     "p50": 3.45,
-     "p95": 4.561,
-     "last": 9.87
-    },
-    "waggle_pull": {
-     "announces_dropped": 0,
-     "announces_sent": 7888512,
-     "duplicate_proofs": 0,
-     "fetch_timeouts": 0,
-     "fetches_sent": 237568,
-     "fetches_unanswered": 0,
-     "proofs_rejected": 0,
-     "proofs_sent": 237568,
-     "queue_full": 0
-    }
-   },
-   {
-    "mode": "announce_pull_waggle",
-    "seed": 43,
-    "slot": 2,
     "mb": 12.8375,
     "k1": {
      "p50": 1.15,
@@ -2225,34 +1519,6 @@
    {
     "mode": "woof",
     "seed": 42,
-    "slot": 1,
-    "mb": 23.2204,
-    "k1": {
-     "p50": 2.659,
-     "p95": 3.105,
-     "last": 3.64
-    },
-    "k2": {
-     "p50": 2.753,
-     "p95": 3.2,
-     "last": 3.71
-    },
-    "k3": {
-     "p50": 2.859,
-     "p95": 3.297,
-     "last": 3.833
-    },
-    "k4": {
-     "p50": 3.012,
-     "p95": 3.458,
-     "last": 4.031
-    },
-    "waggle_pull": null
-   },
-   {
-    "mode": "woof",
-    "seed": 42,
-    "slot": 2,
     "mb": 23.7439,
     "k1": {
      "p50": 2.433,
@@ -2279,34 +1545,6 @@
    {
     "mode": "woof",
     "seed": 43,
-    "slot": 1,
-    "mb": 23.1181,
-    "k1": {
-     "p50": 2.658,
-     "p95": 3.095,
-     "last": 3.696
-    },
-    "k2": {
-     "p50": 2.749,
-     "p95": 3.183,
-     "last": 3.724
-    },
-    "k3": {
-     "p50": 2.851,
-     "p95": 3.296,
-     "last": 3.826
-    },
-    "k4": {
-     "p50": 3.005,
-     "p95": 3.436,
-     "last": 3.972
-    },
-    "waggle_pull": null
-   },
-   {
-    "mode": "woof",
-    "seed": 43,
-    "slot": 2,
     "mb": 23.679,
     "k1": {
      "p50": 2.441,

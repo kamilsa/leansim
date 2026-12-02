@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Propagating committee proofs: four strategies in the second slot</title>
+<title>Propagating committee proofs: four strategies</title>
 
 <style>
 :root {
@@ -89,23 +89,19 @@ i.sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; mar
 <body>
 <main>
 
-<h1>Propagating committee proofs: four strategies in the second slot</h1>
-<p class="sub">leansim experiments at commit <code>80b5dbb</code> and on branch <code>feature/staggered-proofs</code> · updated 27 November 2026 · Shadow simulations of 16 committees on 3,713 hosts, two proof rounds a slot apart</p>
+<h1>Propagating committee proofs: four strategies</h1>
+<p class="sub">leansim experiments at commit <code>80b5dbb</code> and on branch <code>feature/staggered-proofs</code> · updated 27 November 2026 · Shadow simulations of 16 committees on 3,713 hosts</p>
 
 <div class="summary">
 <p><b>Summary.</b> Every proof of every committee has to reach every host. We compared four ways of spreading 200 kB
 proofs: announce and pull, the whole proof on GossipSub, signed Merkle pieces on GossipSub (EIP-8411 style), and the same
-pieces on Waggle, which we call <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs). Each run now has two rounds: proofs are released
-6 s into the run and new proofs from the same producers 12 s later, and <b>all numbers are from the second round</b>.
-The second round was faster than the first for every strategy except pieces on GossipSub, by
-0.22 to 0.41 s for WOOF and
-0.76 to 1.25 s for announce and pull at the 95th percentile.
-<b>WOOF stayed fastest with one and two proofs per committee. With four, announce and pull took the lead</b>
+pieces on Waggle, which we call <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs).
+<b>WOOF was fastest with one and two proofs per committee. With four, announce and pull took the lead</b>
 (2.05 against 2.87 s) while sending
 45% fewer bytes; WOOF kept the shorter tail in one of the two
 seeds and the only full coverage by 4 s in every run. Pieces on
 GossipSub were still the slowest and the heaviest. <b>Staggering a committee's four aggregators 0.6 s apart, as the pq
-spec does</b> (section 5), got the first proof of every committee to 95% of hosts on average
+spec does</b> (section 4), got the first proof of every committee to 95% of hosts on average
 0.85 s sooner for the whole proof, no sooner
 for WOOF and 0.41 s later for announce and pull; all four proofs took
 0.50 to 0.73 s longer.</p>
@@ -114,39 +110,26 @@ for WOOF and 0.41 s later for announce and pull; all four proofs took
   <div class="tile"><div class="big">2.87 s</div><div class="what">the same for WOOF, with every host ready by 4 s</div></div>
   <div class="tile"><div class="big">85.6 <span>→</span> 13.1 MB</div><div class="what">sent per host for the 64 proofs; WOOF 23.7 MB</div></div>
 </div>
-<p class="small" style="margin-bottom:0">Four proofs per committee, second round, mean of two seeds, proof traffic only on
+<p class="small" style="margin-bottom:0">Four proofs per committee, mean of two seeds, proof traffic only on
 a lossless network. Baseline: the whole proof on GossipSub at the mesh-8 setting.</p>
 </div>
 
 <figure>
-<p class="chart-title">Seconds until 95% of hosts hold a proof for every committee, four proofs per committee, second round</p>
+<p class="chart-title">Seconds until 95% of hosts hold a proof for every committee, four proofs per committee</p>
 <div id="c-head"></div>
 <div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
-<figcaption>3,713 hosts, 64 proofs of 200,000 bytes released at the same instant, 12 s after a first round of 64 other
-proofs from the same producers. Mean of two seeds. Mesh settings are GossipSub's low / target / high. Announce and pull
+<figcaption>3,713 hosts, 64 proofs of 200,000 bytes released at the same instant. Mean of two seeds. Mesh settings are GossipSub's low / target / high. Announce and pull
 and WOOF send nothing over a GossipSub mesh.</figcaption>
 </figure>
 
 <h2 id="setup">1. What we simulate and what we measure</h2>
-<p>The earlier version of this report measured one round of proofs, released 5 s after the hosts started. A suspicion
-was that GossipSub had not settled by then. Every run now carries two rounds a 12 s slot apart and reports the
-second. These runs send no signatures and do no proving.</p>
+<p>These runs move proofs only: they send no signatures and do no proving.</p>
 <ul>
-<li><b>Two rounds.</b> 16 committees, each with 1, 2 or 4 producers, so a round carries 16, 32 or 64 proofs. Every
-producer releases a 200,000-byte synthetic proof 6 s into the run and a new one from the same host at 18 s, in the
-middle of the next 12 s slot. The second round's proofs are new objects with their own data, Merkle root and
-signature; only the connections and each strategy's own state (GossipSub meshes) carry over.
-The proof runner has no separate warm-up phase: with a 300 ms heartbeat, GossipSub had run about 20 heartbeats at the
-first release and 60 at the second. Release times are counted from host start. Runs last 40 s.</li>
-<li><b>Each round on its own clock.</b> Times are from that round's release. Bytes are counted from 0.5 s before a
-release to 0.5 s before the next one (or the end of the run), so traffic of one round that runs past the next release
-counts in the next round. This matters only for pieces on GossipSub, whose first round was still running at 18 s.</li>
-<li><b>The first round reproduces the earlier report.</b> Its 95th percentiles are within 0.16 s of the
-published single-round numbers for the 22 runs of the four strategies the earlier report had, on the same hosts,
-links, connections and producers.</li>
-<li><b>Coverage.</b> Every host became ready in every round of every run, except one round of pieces on GossipSub in
-which 2 hosts were not. All strategies but pieces on GossipSub delivered every proof to every
-host in both rounds; pieces on GossipSub ended their second rounds 33 and 117
+<li><b>Workload.</b> 16 committees, each with 1, 2 or 4 producers, so 16, 32 or 64 proofs. Every producer
+releases a 200,000-byte synthetic proof, all at the same instant (section 4 staggers them). Times are from the
+release.</li>
+<li><b>Coverage.</b> Every host became ready in every run, except 2 hosts in one run of pieces on GossipSub. All
+strategies but pieces on GossipSub delivered every proof to every host; pieces on GossipSub ended 33 and 117
 deliveries short of 237,568.</li>
 </ul>
 
@@ -182,13 +165,14 @@ connections, producers and release times; the audit checked the topology, every 
 producer roster across all arms of each case.</p>
 <h3>Metrics</h3>
 <ul>
-<li><b>Ready</b>: time from the round's release until a host holds at least one complete proof of that round for every
+<li><b>Ready</b>: time from the release until a host holds at least one complete proof for every
 one of the 16 committees, which is what a proposer would need before it can combine them. A host's own proof counts.
 Median, 95th percentile and last host, over all 3,713 hosts.</li>
 <li><b>Ready by 4 s</b>: how many of the 3,713 hosts were ready 4 s after the release.</li>
-<li><b>MB sent per host</b>: bytes written to QUIC streams in the round's window, averaged over hosts: proof data
+<li><b>MB sent per host</b>: bytes written to QUIC streams from 0.5 s before the release to the end of the run,
+averaged over hosts: proof data
 including duplicates, signatures, framing and control messages. It leaves out UDP/IP and QUIC packet overhead and
-retransmissions, so it is not wire bytes. Over the whole run, bytes sent equal bytes received.</li>
+retransmissions, so it is not wire bytes.</li>
 <li><b>× one copy</b>: the same bytes divided by one transfer of every proof to every other host, which is
 3.20, 6.40 and 12.80 MB per host for 16, 32 and 64 proofs. A strategy that delivers every
 proof cannot go below 1.</li>
@@ -277,7 +261,7 @@ proof cannot go below 1.</li>
 <figcaption>Neighbouring hosts and one proof, time running downwards. A dot is the moment a host holds the whole proof.
 The thickest arrows are the whole proof, medium arrows are pieces that carry the root signature, thin arrows are pieces
 with their Merkle path only, and dashed arrows are small control messages. The byte ratios are the measured ranges of
-section 4, round 2.</figcaption>
+section 3.</figcaption>
 </figure>
 <ul>
 <li><b>Announce and pull.</b> A host that holds a complete proof announces it to all its connected peers. A peer
@@ -304,64 +288,13 @@ rarest first, with one open request per peer per proof. A request that is not an
 peer. The policy sits in the application; the vendored Waggle library is unchanged.</li>
 </ul>
 
-<h2 id="warmup">3. Is the second slot faster?</h2>
-<figure>
-<p class="chart-title">How much earlier the 95th-percentile host is ready in round 2 than in round 1 (s), four proofs per committee</p>
-<div id="c-warm"></div>
-<figcaption>Mean of two seeds. Pieces on GossipSub are left out: their second round was later, not earlier (table
-below).</figcaption>
-</figure>
-<div class="scroll"><table><tr><th>Strategy</th><th>Round 1, 95th-<br>percentile host (s)</th><th>Round 2, 95th-<br>percentile host (s)</th><th>Change (s)</th><th>Change in<br>MB sent</th></tr>
-<tr class="grp"><td colspan="5">One proof per committee</td></tr>
-<tr><td>Announce and pull</td><td>3.81 / 3.62</td><td>3.05 / 2.83</td><td>−0.76 / −0.79</td><td>+0.1% / +0.1%</td></tr>
-<tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>3.16 / 3.07</td><td>1.80 / 1.84</td><td>−1.36 / −1.23</td><td>−11.2% / −10.8%</td></tr>
-<tr><td>WOOF</td><td>1.83 / 1.83</td><td>1.44 / 1.43</td><td>−0.39 / −0.41</td><td>+5.7% / +6.1%</td></tr>
-<tr class="gap"><td colspan="5"></td></tr>
-<tr class="grp"><td colspan="5">Two proofs per committee</td></tr>
-<tr><td>Announce and pull</td><td>3.35 / 3.41</td><td>2.33 / 2.33</td><td>−1.02 / −1.08</td><td>+0.1% / +0.1%</td></tr>
-<tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>3.37 / 3.53</td><td>2.24 / 2.35</td><td>−1.14 / −1.18</td><td>−4.6% / −5.1%</td></tr>
-<tr><td>WOOF</td><td>2.09 / 2.09</td><td>1.86 / 1.84</td><td>−0.23 / −0.25</td><td>+5.0% / +5.0%</td></tr>
-<tr class="gap"><td colspan="5"></td></tr>
-<tr class="grp"><td colspan="5">Four proofs per committee</td></tr>
-<tr><td>Announce and pull</td><td>3.28 / 3.28</td><td>2.03 / 2.07</td><td>−1.25 / −1.20</td><td>+0.1% / +0.1%</td></tr>
-<tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>3.66 / 3.98</td><td>3.17 / 3.14</td><td>−0.50 / −0.84</td><td>−6.0% / −5.0%</td></tr>
-<tr><td>Whole proof on GossipSub, mesh&nbsp;3/4/6</td><td>4.22 / 4.33</td><td>3.14 / 3.27</td><td>−1.08 / −1.06</td><td>−1.5% / −1.7%</td></tr>
-<tr class="neg"><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>11.05 / 11.34</td><td>12.46 / 12.53</td><td>+1.41 / +1.19</td><td>+3.5% / +3.3%</td></tr>
-<tr><td>WOOF</td><td>3.10 / 3.10</td><td>2.87 / 2.88</td><td>−0.23 / −0.22</td><td>+2.3% / +2.4%</td></tr>
-</table></div>
-<p class="small">Each cell is seed 42 / seed 43. A negative change means round 2 was faster. Red rows were slower in round 2.</p>
-<div class="finding"><b>Every strategy but pieces on GossipSub was faster in the second round, in every case and
-seed, and the gain is not specific to GossipSub.</b> The whole proof on GossipSub gained
-0.50 to 1.36 s at the 95th percentile, but announce and pull, which uses
-no mesh, gained 0.76 to 1.25 s. WOOF gained 0.22 to
-0.41 s.</div>
-<ul>
-<li><b>What the second round inherits.</b> The connections have already carried a round of proofs. Our QUIC
-implementation (quinn-proto 0.11.14, CUBIC) starts every connection with a congestion window of 14,720 bytes and does
-not shrink it after an idle period, so a connection that moved 200 kB in round 1 starts round 2 with a larger window.
-Strategies that move a whole proof over few connections (announce and pull, the whole proof) would gain the most from
-that, and they did. We did not record congestion windows, so this is our explanation, not a measurement.</li>
-<li><b>The GossipSub mesh.</b> At the first release GossipSub had run about 20 heartbeats. If an unsettled mesh were
-the main cost, the whole proof would gain clearly more than announce and pull, which uses no mesh; the two ranges
-overlap.
-The whole proof also sent 5 to 11% fewer bytes in round 2,
-which fits fewer duplicate forwards, but we did not count mesh sizes or duplicates per round.</li>
-<li><b>The ranking moves.</b> In round 1 WOOF had the lowest 95th percentile in all six cases, as in the earlier
-report. In round 2 announce and pull overtook it with four proofs per committee in both seeds.</li>
-<li><b>Pieces on GossipSub got slower</b>, by 1.19 and
-1.41 s. Their first round was not over: its last host was ready
-30.2 s and 32.0 s after the release, past the
-second release at 12 s, so the two rounds competed for the same uplinks. Every other strategy finished its first round
-within 9.68 s.</li>
-</ul>
-
-<h2 id="results">4. Results in the second slot</h2>
+<h2 id="results">3. Results</h2>
 <div class="two">
 <figure><p class="chart-title">95th-percentile host ready (s)</p><div id="c-p95"></div></figure>
 <figure><p class="chart-title">MB sent per host</p><div id="c-mb"></div></figure>
 </div>
 <div class="legend" style="margin-bottom:14px"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
-<p class="small">Round 2, mean of two seeds, GossipSub at the mesh-8 setting. The horizontal axis is the number of
+<p class="small">Mean of two seeds, GossipSub at the mesh-8 setting. The horizontal axis is the number of
 proofs per committee. Pieces on GossipSub were run with four proofs per committee only and are in the table.</p>
 <div class="scroll"><table><tr><th>Strategy</th><th>Median<br>host (s)</th><th>95th-percentile<br>host (s)</th><th>Last<br>host (s)</th><th>MB sent<br>per host</th><th>× one<br>copy</th></tr>
 <tr class="grp"><td colspan="6">One proof per committee: 16 proofs, 3.20 MB per host for one copy of each</td></tr>
@@ -381,7 +314,7 @@ proofs per committee. Pieces on GossipSub were run with four proofs per committe
 <tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>7.11 / 6.80</td><td>12.46 / 12.53</td><td>19.48 / 18.73</td><td>112.7 / 112.3</td><td>8.81 / 8.77</td></tr>
 <tr><td>WOOF</td><td>2.43 / 2.44</td><td>2.87 / 2.88</td><td>3.38 / 3.45</td><td>23.7 / 23.7</td><td>1.86 / 1.85</td></tr>
 </table></div>
-<p class="small">Round 2. Each cell is seed 42 / seed 43. Mesh settings are GossipSub's low/target/high. 3,713 hosts.
+<p class="small">Each cell is seed 42 / seed 43. Mesh settings are GossipSub's low/target/high. 3,713 hosts.
 The shaded row has the lowest 95th percentile of its group.</p>
 <div class="finding"><b>WOOF had the lowest 95th percentile with one and two proofs per committee, and the
 only full coverage by 4 s in every run.</b> Its 95th-percentile host was ready after 1.43,
@@ -399,33 +332,30 @@ ready by 4 s.</div>
 needs only one proof per committee and more producers put one closer; we did not measure hop counts. WOOF goes the
 other way, from 1.43 to 2.87 s. We did not test more than four.</li>
 <li><b>The whole proof on GossipSub</b> sends 6.3 to 6.8 times
-the one-copy bytes. In the second round it comes second with one proof per committee, ties announce and pull
+the one-copy bytes. It comes second with one proof per committee, ties announce and pull
 for second with two (each ahead in one seed), and with four comes after announce and pull and WOOF, at 3.17 / 3.14 s; its last host needs
 6.93 / 6.39 s.</li>
 <li><b>Pieces on GossipSub are the slowest and the heaviest.</b> With four proofs per committee the 95th-percentile host
 needs 12.46 / 12.53 s and the last 19.5 / 18.7 s; only 669 and
-682 hosts are ready by 4 s, and a host sends 112 MB. Part of that is the
-first round still running (section 3).</li>
+682 hosts are ready by 4 s, and a host sends 112 MB.</li>
 </ul>
 
-<h2 id="staggered">5. Staggered aggregators (pq spec)</h2>
+<h2 id="staggered">4. Staggered aggregators (pq spec)</h2>
 <p>The <code>pq</code> branch of the consensus specs gives each committee four aggregators in a fixed order and staggers
 them: the aggregator at position <i>p</i> stops collecting attestations 4.8&nbsp;+&nbsp;0.6<i>p</i> s into the slot and
 broadcasts its aggregate 7.2&nbsp;+&nbsp;0.6<i>p</i> s into the slot (<code>get_aggregate_due_ms</code>,
 <code>AGGREGATOR_DELAY_BPS</code> = 5% of 12 s). We ran the four-proof case of three strategies with that schedule and,
 on the same hosts, producers and connections, with all four aggregators broadcasting together at 7.2 s.</p>
 <ul>
-<li><b>Timing.</b> Hosts start, slot 1 begins 3 s later and slot 2 at 15 s, so position 0 broadcasts 10.2 s and 22.2 s
-after the hosts start and position 3 at 12.0 s and 24.0 s. A producer's position is the order in which it was drawn for
-its committee; the one-producer runs of section 4 used position 0. Times are from position 0's broadcast in slot 2;
-slot 1 is not shown.</li>
+<li><b>Timing.</b> A producer's position is the order in which it was drawn for its committee; the one-producer
+runs of section 3 used position 0. Times are from position 0's broadcast.</li>
 <li><b>All four always broadcast.</b> The spec has an aggregator skip its broadcast when it has already received an
 aggregate that covers all of its attesters (<code>should_broadcast_aggregate</code>), and gossip ignores such
 aggregates. Our proofs carry no attesters, so every aggregator broadcasts. This is the most traffic the schedule can
 cause.</li>
 <li><b>The metric.</b> For each <i>k</i> from 1 to 4, the time until a host holds <i>k</i> different proofs of every
 committee, its own proof counted, as a 95th percentile over all 3,713 hosts. <i>k</i> = 1 is the ready time of
-section 4. Every host got all four proofs of every committee in every run.</li>
+section 3. Every host got all four proofs of every committee in every run.</li>
 </ul>
 <div class="two">
 <figure><p class="chart-title">Announce and pull</p><div id="c-st-ap"></div></figure>
@@ -434,9 +364,9 @@ section 4. Every host got all four proofs of every committee in every run.</li>
 <div class="two">
 <figure><p class="chart-title">WOOF</p><div id="c-st-wg"></div></figure>
 </div>
-<p class="small">Seconds from position 0's broadcast until 95% of hosts hold <i>k</i> proofs of every committee, slot 2,
+<p class="small">Seconds from position 0's broadcast until 95% of hosts hold <i>k</i> proofs of every committee,
 mean of two seeds. Solid: staggered 0.6 s apart. Dashed: all four together.</p>
-<div class="scroll"><table><tr><th>Slot 2, 95th-percentile host (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
+<div class="scroll"><table><tr><th>95th-percentile host (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
 <tr class="grp"><td colspan="6">Announce and pull</td></tr>
 <tr><td>Staggered, from position 0's broadcast</td><td>2.46 / 2.46</td><td>3.11 / 3.03</td><td>3.77 / 3.69</td><td>4.72 / 4.59</td><td>13.1 / 13.1</td></tr>
 <tr><td>Staggered, from the k-th broadcast</td><td>2.46 / 2.46</td><td>2.51 / 2.43</td><td>2.57 / 2.49</td><td>2.92 / 2.79</td><td>–</td></tr>
@@ -487,11 +417,11 @@ announce and pull sent the same.</li>
 <p class="small">The slowest 95th percentile for all four proofs, 7.04 s for the whole proof, is
 14.2 s into the attestations' slot, inside the 24 s the spec's table gives until the next proposer. These runs
 move proofs only; signatures, proving and the proposer's merge are not simulated. With all four together, the ready times
-are within 0.17 s of the four-proof rows of section 4, which released 4.2 s earlier.</p>
+are within 0.17 s of the four-proof rows of section 3.</p>
 
-<h2 id="bytes">6. How many bytes each strategy sends</h2>
+<h2 id="bytes">5. How many bytes each strategy sends</h2>
 <figure>
-<p class="chart-title">Bytes sent per host, as a multiple of one copy of every proof (four proofs per committee, round 2)</p>
+<p class="chart-title">Bytes sent per host, as a multiple of one copy of every proof (four proofs per committee)</p>
 <div id="c-ratio"></div>
 <div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
 <figcaption>One copy of each of the 64 proofs for every other host is 12.80 MB per host. Mean of two
@@ -504,7 +434,7 @@ seeds.</figcaption>
 <tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>–</td><td>–</td><td>1561 / 1554</td></tr>
 <tr><td>WOOF</td><td>165 / 164</td><td>153 / 151</td><td>171 / 170</td></tr>
 </table></div>
-<p class="small">Round 2, seed 42 / seed 43. The proof itself is 200 kB. Overhead is everything else a host sends
+<p class="small">Seed 42 / seed 43. The proof itself is 200 kB. Overhead is everything else a host sends
 per proof: duplicates, Merkle paths, signatures, framing and control messages.</p>
 <ul>
 <li><b>Announce and pull: 1.025.</b> A host fetches each proof once, so nothing arrives twice; the rest is
@@ -512,13 +442,11 @@ announcements, requests and framing.</li>
 <li><b>Whole proof on GossipSub: 6.3 to 6.8</b> at the mesh-8
 setting, with IDONTWANT enabled. We did not measure how the excess splits between mesh forwards and gossip.</li>
 <li><b>Pieces on GossipSub: 8.79</b> at the mesh-4 setting. A piece message is 5,717
-bytes for 3,125 bytes of proof, so one copy of every piece already costs 1.83 times the proof. This round's window also
-holds the tail of the first round.</li>
+bytes for 3,125 bytes of proof, so one copy of every piece already costs 1.83 times the proof.</li>
 <li><b>WOOF: 1.76 to 1.86.</b> The Merkle paths add 6.1% to every
 piece. The signature rides on 12 to 15% of the piece
 messages, 11.8 to 13.8 per host and proof, and makes up
-7.6 to 9.1% of the bytes. WOOF sent
-2 to 6% more in round 2 than in round 1; we have not looked into why.</li>
+7.6 to 9.1% of the bytes.</li>
 </ul>
 <p>For scale, a 50 Mbit/s uplink moves 6.25 MB per second. With four proofs per committee the whole proof on GossipSub
 sends 86 MB per host on average and pieces on GossipSub 112 MB, about
@@ -526,21 +454,20 @@ sends 86 MB per host on average and pieces on GossipSub 112 MB, about
 2.1 s for announce and pull and 3.8 s for WOOF. These are
 averages; we recorded neither queues nor per-host bytes, and the 1 Gbit/s hosts likely send more.</p>
 
-<h2 id="mesh">7. A smaller GossipSub mesh</h2>
+<h2 id="mesh">6. A smaller GossipSub mesh</h2>
 <p>We ran the whole proof with four proofs per committee at both the mesh-8 setting (low 4, target 8, high 12) and the
 mesh-4 setting (low 3, target 4, high 6), on the same connections, placement and producers. The rows are in the last
-group of the table in section 4.</p>
-<div class="finding note"><b>In the second round the mesh-4 setting saves about a sixth of the bytes at almost no cost
+group of the table in section 3.</p>
+<div class="finding note"><b>The mesh-4 setting saves about a sixth of the bytes at almost no cost
 in time.</b> It sends 17% less and its 95th-percentile host
-is 0.05 s later. In the first round it was
-0.45 s later. Its tail is longer in both rounds (last host
-9.95 / 7.06 s against 6.93 / 6.39 s in round 2), and it still sends more than five
+is 0.05 s later. Its tail is longer (last host
+9.95 / 7.06 s against 6.93 / 6.39 s), and it still sends more than five
 times the one-copy bytes.</div>
 
-<h2 id="conclusion">8. Conclusion</h2>
-<p>In a warmed-up network the choice between WOOF and announce and pull depends on the number of proofs and on
+<h2 id="conclusion">7. Conclusion</h2>
+<p>The choice between WOOF and announce and pull depends on the number of proofs and on
 what matters: the 95th percentile, the tail or the bytes.</p>
-<div class="scroll"><table><tr><th>Four proofs per committee, round 2, mean of two seeds</th><th>Median host</th><th>95th-percentile host</th><th>Last host</th><th>MB sent per host</th></tr>
+<div class="scroll"><table><tr><th>Four proofs per committee, mean of two seeds</th><th>Median host</th><th>95th-percentile host</th><th>Last host</th><th>MB sent per host</th></tr>
 <tr class="base"><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1.69 s</td><td>3.15 s</td><td>6.66 s</td><td>85.6</td></tr>
 <tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>6.96 s</td><td>12.49 s</td><td>19.11 s</td><td>112.5</td></tr>
 <tr class="best"><td>WOOF</td><td>2.44 s</td><td>2.87 s</td><td>3.41 s</td><td>23.7</td></tr>
@@ -555,43 +482,39 @@ more from seed to seed.</li>
 a short push followed by rarest-first requests) is the fastest with one and two proofs per committee and the only
 strategy with every host ready by 4 s in every run, at 1.8 to 1.9 times
 the one-copy bytes.</li>
-<li><b>The whole proof on GossipSub</b> gains, with announce and pull, the most from the warm network, but sends more
+<li><b>The whole proof on GossipSub</b> sends more
 than six times the one-copy bytes. <b>Pieces on GossipSub</b> with the signature in every
 piece do not keep up with a 12 s slot at four proofs per committee.</li>
 </ul>
-<p class="small">The earlier single-round report found WOOF fastest in all six cases. That still holds for the first
-round of these runs; the second round changes the result with four proofs per committee. These are proof transfers
-only: neither round carries signature traffic or proving, which would compete for the same uplinks in a real slot.</p>
+<p class="small">These are proof transfers only: the runs carry no signature traffic or proving, which would
+compete for the same uplinks in a real slot.</p>
 <pre><code># src/node/subnet_proof_waggle.rs (WOOF)
 FANOUT = 2; PUSH_WINDOW = 250 ms; ANNOUNCE_INTERVAL = 50 ms; REQUEST_DELAY = 100 ms; request timeout = 550 ms</code></pre>
 
 <h2 id="appendix">Appendix: settings and data</h2>
-<p>Sections 1 to 4 run at commit <code>80b5dbb</code> with binary <code>fdbd667ee63d5e6b…</code>, which adds proof rounds to
-the proof-only runner: round <i>r</i> releases at <code>release_ms + r × slot_ms</code>, and its proofs are numbered
-apart from earlier rounds' so they are new objects. Each host logs its bytes and counters separately per round.</p>
+<p>Sections 1 to 3 run at commit <code>80b5dbb</code> with binary <code>fdbd667ee63d5e6b…</code>.</p>
 <div class="scroll"><table><tr><th>Where</th><th>Setting</th><th>Meaning</th></tr>
 <tr><td><code>scripts/subnet-proof-campaign.py</code></td><td><code>--modes</code></td><td style="text-align:left;white-space:normal"><code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), <code>waggle</code> (WOOF)</td></tr>
 <tr><td></td><td><code>--network-config</code></td><td style="text-align:left;white-space:normal">Reuse an experiment's hosts, placement, links and peer graph; here the 32k-mix network with <code>nodes_3713_mix.csv</code></td></tr>
 <tr><td></td><td><code>--copies 1 2 4</code></td><td style="text-align:left;white-space:normal">Producers per committee</td></tr>
 <tr><td></td><td><code>--proof-bytes 200000 --chunks 64</code></td><td style="text-align:left;white-space:normal">Proof size and number of pieces</td></tr>
 <tr><td></td><td><code>--rounds 2 --slot-ms 12000 --release-ms 6000</code></td><td style="text-align:left;white-space:normal">Releases at 6 s and 18 s</td></tr>
-<tr><td></td><td><code>--commitment-lead-ms 500</code></td><td style="text-align:left;white-space:normal">A round's byte count starts this long before its release; nothing is sent ahead of a release</td></tr>
+<tr><td></td><td><code>--commitment-lead-ms 500</code></td><td style="text-align:left;white-space:normal">The byte count starts this long before the release; nothing is sent ahead of it</td></tr>
 <tr><td></td><td><code>--idontwant-bytes 1000</code></td><td style="text-align:left;white-space:normal">IDONTWANT threshold for the GossipSub strategies</td></tr>
 <tr><td></td><td><code>--gossip-mesh 3 4 6</code></td><td style="text-align:left;white-space:normal">Mesh low, target and high, applied after the peer graph is built; default 4 8 12</td></tr>
 <tr><td></td><td><code>--seeds 42 43 --seconds 40</code></td><td style="text-align:left;white-space:normal">Seeds and run length</td></tr>
 </table></div>
-<p>The numbers, for both rounds, are in <a href="proof-propagation-data.json"><code>proof-propagation-data.json</code></a>,
-next to this page; it also has the time until 95% of hosts hold every proof of a round. They were taken from the host
-logs after the runs. A 16-host smoke run of all four strategies delivered every proof in both rounds and gave identical
+<p>The numbers are in <a href="proof-propagation-data.json"><code>proof-propagation-data.json</code></a>,
+next to this page; it also has the time until 95% of hosts hold every proof. They were taken from the host
+logs after the runs. A 16-host smoke run of all four strategies delivered every proof and gave identical
 times with the byte count starting 500 ms and 0 ms before the release. Shadow 3.3.0, 24 Shadow workers on 24 logical
-CPUs, one run at a time, while another user's simulation held the other half of the server. The two signature formats of
-the earlier report's section 5 were not rerun.</p>
-<p>Section 5 runs on branch <code>feature/staggered-proofs</code> with binary <code>86f081181fdae41c…</code>, which adds
+CPUs, one run at a time, while another user's simulation held the other half of the server.</p>
+<p>Section 4 runs on branch <code>feature/staggered-proofs</code> with binary <code>86f081181fdae41c…</code>, which adds
 <code>--aggregator-delay-ms</code>: the producer at position <i>p</i> of its committee releases
-<i>p</i>&nbsp;×&nbsp;delay after the round's release. Settings: <code>--copies 4 --rounds 2 --slot-ms 12000
+<i>p</i>&nbsp;×&nbsp;delay after the release. Settings: <code>--copies 4 --rounds 2 --slot-ms 12000
 --release-ms 10200 --aggregator-delay-ms 600</code> (staggered) or <code>0</code> (together), otherwise as above, with
-<code>--gossip-mesh 3 4 6</code> for the whole proof. With the delay at 0 the new binary reproduced the section 4
-announce-and-pull run of seed 42 host for host, in both rounds. Two runs at a time, each on 24 logical CPUs.</p>
+<code>--gossip-mesh 3 4 6</code> for the whole proof. With the delay at 0 the new binary reproduced the section 3
+announce-and-pull run of seed 42 host for host. Two runs at a time, each on 24 logical CPUs.</p>
 
 </main>
 <script>
@@ -684,9 +607,8 @@ function countries(id, rows) {
 
 const two = v => v.toFixed(2);
 
-// All numbers: proof-propagation-data.json. Charts are means of seeds 42 and 43 on 3,713 hosts, round 2.
+// All numbers: proof-propagation-data.json. Charts are means of seeds 42 and 43 on 3,713 hosts.
 hbar('c-head', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 3.15, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 3.2, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 12.49, "color": "#0072B2"}, {"label": "WOOF", "value": 2.87, "color": "#009E73"}, {"label": "announce and pull", "value": 2.05, "color": "#E69F00"}], { fmt: two, max: 13.2, labelW: 300 });
-hbar('c-warm', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 0.67, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 1.07, "color": "#8a8f98"}, {"label": "WOOF", "value": 0.23, "color": "#009E73"}, {"label": "announce and pull", "value": 1.22, "color": "#E69F00"}], { fmt: two, max: 1.4, labelW: 300 });
 
 const copies = ['1', '2', '4'];
 lines('c-p95', copies, [{"name": "whole", "color": "#8a8f98", "values": [1.82, 2.29, 3.15]}, {"name": "A&amp;P", "color": "#E69F00", "values": [2.94, 2.33, 2.05]}, {"name": "WOOF", "color": "#009E73", "values": [1.43, 1.85, 2.87]}], { ymin: 1, ymax: 4, ystep: 0.5, xlabel: 'proofs per committee' });

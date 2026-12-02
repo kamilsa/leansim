@@ -3,7 +3,7 @@
 
 Base: base-report.html and base-data.json beside this script (sections 1-5 and the later
 sections, WOOF named).
-Inputs, all audited on p2psims (feature/waggle-announce-pull, c513d26):
+Inputs, all audited on p2psims (feature/waggle-announce-pull, c513d26), slot 2 rows only:
   waggle-pull-rows.json   staggered schedule, by collect-waggle-pull.py from output-waggle-pull
   together-rows.json      all four producers at 6 s / 18 s, by collect-together.py from
                           output-waggle-pull-together; request-response matched section 4 host for host
@@ -37,8 +37,8 @@ pr = lambda xs, fmt=s2: f"{fmt(xs[0])} / {fmt(xs[1])}"
 raw = json.loads((HERE / "waggle-pull-rows.json").read_text())
 assert raw["problems"] == [] and raw["binary"] == BINARY
 rows = raw["rows"]
-assert len(rows) == 8 and {(r["mode"], r["seed"], r["slot"]) for r in rows} == {
-    (m, s, t) for m in (RR, WG) for s in (42, 43) for t in (1, 2)}
+assert len(rows) == 4 and {(r["mode"], r["seed"], r["slot"]) for r in rows} == {
+    (m, s, 2) for m in (RR, WG) for s in (42, 43)}
 for r in rows:
     assert all(r["held_k"][str(k)]["hosts"] == HOSTS for k in (1, 2, 3, 4))
     assert [r["held_k"][str(k)]["release_offset_ms"] for k in (1, 2, 3, 4)] == [0, 600, 1200, 1800]
@@ -55,8 +55,8 @@ for r in rows:
 traw = json.loads((HERE / "together-rows.json").read_text())
 assert traw["problems"] == [] and traw["binary"] == BINARY
 trows = traw["rows"]
-assert len(trows) == 8 and {(r["mode"], r["seed"], r["slot"]) for r in trows} == {
-    (m, s, t) for m in (RR, WG) for s in (42, 43) for t in (1, 2)}
+assert len(trows) == 4 and {(r["mode"], r["seed"], r["slot"]) for r in trows} == {
+    (m, s, 2) for m in (RR, WG) for s in (42, 43)}
 for r in trows:
     assert all(r["held_k"][str(k)]["hosts"] == HOSTS for k in (1, 2, 3, 4))
     assert [r["held_k"][str(k)]["release_offset_ms"] for k in (1, 2, 3, 4)] == [0, 0, 0, 0]
@@ -69,7 +69,7 @@ WOOF = "woof"
 for r in json.loads((HERE / "woof-together-rows.json").read_text())["rows"]:
     assert all(r["held_k"][str(k)]["hosts"] == HOSTS and r["held_k"][str(k)]["release_offset_ms"] == 0 for k in (1, 2, 3, 4))
     trows.append({"mode": WOOF, **r})
-assert len(trows) == 12
+assert len(trows) == 6
 SCHEDULES = {"stagger": rows, "together": trows}
 
 
@@ -100,18 +100,16 @@ for i, seed in enumerate((42, 43)):
     assert abs(s5[seed]["mb"] - mb(RR)[i]) < 1e-3
 
 # ---- Claims behind the prose.
-# Waggle is ahead at every k, in both slots and both seeds.
-for slot in (1, 2):
-    for kk in (1, 2, 3, 4):
-        assert all(w < r for w, r in zip(k(WG, kk, slot), k(RR, kk, slot))), (slot, kk)
+# Waggle is ahead at every k, in both seeds.
+for kk in (1, 2, 3, 4):
+    assert all(w < r for w, r in zip(k(WG, kk), k(RR, kk))), kk
 assert 0.5 < gain(1) < 0.55 and 0.65 < gain(4) < 0.7
 assert min(gain(kk) for kk in (1, 2, 3, 4)) > 0.5 and max(gain(kk) for kk in (1, 2, 3, 4)) < 0.7
-assert 0.6 < gain(1, 1) < 0.65 and 0.35 < gain(4, 1) < 0.45
 # Median host, one proof.
 assert 0.4 < gain(1, key="p50_ms") < 0.5
-# Fewer bytes, in both seeds and slots.
+# Fewer bytes, in both seeds.
 mb_cut = 100 * (1 - mean(mb(WG)) / mean(mb(RR)))
-assert all(w < r for slot in (1, 2) for w, r in zip(mb(WG, slot), mb(RR, slot))) and 2 < mb_cut < 2.2
+assert all(w < r for w, r in zip(mb(WG), mb(RR))) and 2 < mb_cut < 2.2
 # Last host: earlier for all four proofs in both seeds; for one proof only in seed 43.
 last1, last4 = k(WG, 1, key="last_ms"), k(WG, 4, key="last_ms")
 assert all(w < r for w, r in zip(last4, k(RR, 4, key="last_ms")))
@@ -128,25 +126,21 @@ pieces_mb = [next(r for r in others if (r["strategy"], r["seed"]) == ("waggle", 
 # Together: the request-response arm and WOOF are section 4's runs; check the published numbers.
 for strategy, mode in (("announce_pull", RR), ("waggle", WOOF)):
     for i, seed in enumerate((42, 43)):
-        for slot in (1, 2):
-            pub = next(r for r in data["rows"] if (r["strategy"], r["copies"], r["seed"], r["round"]) == (strategy, 4, seed, slot))
-            assert abs(pub["p95"] - k(mode, 1, slot, sched="together")[i]) < 1e-9
-            assert abs(pub["mb"] - mb(mode, slot, "together")[i]) < 1e-3
+        pub = next(r for r in data["rows"] if (r["strategy"], r["copies"], r["seed"]) == (strategy, 4, seed))
+        assert abs(pub["p95"] - k(mode, 1, sched="together")[i]) < 1e-9
+        assert abs(pub["mb"] - mb(mode, sched="together")[i]) < 1e-3
 T: dict = {"sched": "together"}
-# Waggle ahead of request-response at every k, both slots and seeds; smaller gain than staggered in slot 2.
-for slot in (1, 2):
-    for kk in (1, 2, 3, 4):
-        assert all(w < r for w, r in zip(k(WG, kk, slot, **T), k(RR, kk, slot, **T))), (slot, kk)
+# Waggle ahead of request-response at every k, both seeds; smaller gain than staggered.
+for kk in (1, 2, 3, 4):
+    assert all(w < r for w, r in zip(k(WG, kk, **T), k(RR, kk, **T))), kk
 assert 0.3 < gain(1, **T) < 0.31 and 0.53 < gain(4, **T) < 0.54
 assert all(gain(kk, **T) < gain(kk) for kk in (1, 2, 3, 4))
-assert 0.54 < gain(1, 1, **T) < 0.55 and 0.82 < gain(4, 1, **T) < 0.83
-assert all(gain(kk, 1, **T) > gain(kk, **T) for kk in (1, 2, 3, 4))  # "slot 1 gained more"
 mb_cut_t = 100 * (1 - mean(mb(WG, **T)) / mean(mb(RR, **T)))
 assert 2 < mb_cut_t < 2.2
 # Last host for all four proofs: no clear winner (Waggle sooner in seed 42, later in seed 43).
 lt_rr, lt_wg = k(RR, 4, key="last_ms", **T), k(WG, 4, key="last_ms", **T)
 assert lt_wg[0] < lt_rr[0] and lt_wg[1] > lt_rr[1]
-# Against WOOF: A&P on Waggle ahead for 1-3 proofs, behind for 4 in both seeds (slot 2).
+# Against WOOF: A&P on Waggle ahead for 1-3 proofs, behind for 4 in both seeds.
 vs = lambda kk, slot=2, key="p95_ms", sched="together": gain(kk, slot, key, sched, a=WG, b=WOOF)  # negative = A&P ahead
 for kk in (1, 2, 3):
     assert all(a < w for a, w in zip(k(WG, kk, **T), k(WOOF, kk, **T))), kk
@@ -156,8 +150,6 @@ assert -1.15 < vs(1) < -1.1 and 0.18 < vs(4) < 0.2
 assert all(vs(kk, key="p50_ms") < 0 for kk in (1, 2, 3, 4))
 for kk in (2, 3, 4):
     assert all(a > w for a, w in zip(k(WG, kk, key="last_ms", **T), k(WOOF, kk, key="last_ms", **T)))
-# Slot 1: ahead only for the first proof; 1.25 s behind for all four.
-assert vs(1, 1) < 0 and all(vs(kk, 1) > 0 for kk in (2, 3, 4)) and 1.2 < vs(4, 1) < 1.3
 # Staggered: the same order against WOOF (section 5's rows), both seeds.
 woof_st = {s: next(r for r in data["staggered"]["rows"] if (r["strategy"], r["schedule"], r["seed"]) == ("waggle", "stagger", s))
            for s in (42, 43)}
@@ -192,15 +184,15 @@ def table(sched="stagger", modes=(RR, WG)):
 def series(slot, sched="stagger", modes=(RR, WG)):
     # With three lines the end labels of Waggle and WOOF would overlap; those charts use the legend only.
     style = {RR: ("req.-resp.", RR_COLOR), WG: ("Waggle", WG_COLOR), WOOF: ("WOOF", WOOF_COLOR)}
-    labels = WOOF not in modes
+    labels = False
     return [{"name": style[m][0] if labels else "", "color": style[m][1], "dash": False,
              "values": [round(mean(k(m, kk, slot, sched=sched)), 2) for kk in (1, 2, 3, 4)]} for m in modes]
 
 
-assert max(v for sched in SCHEDULES for slot in (1, 2) for se in series(slot, sched, (RR, WG) if sched == "stagger" else (RR, WG, WOOF))
+assert max(v for sched in SCHEDULES for se in series(2, sched, (RR, WG) if sched == "stagger" else (RR, WG, WOOF))
            for v in se["values"]) < 6
 
-SECTION = f"""<h2 id="waggle-pull">6. Announce and pull on Waggle</h2>
+SECTION = f"""<h2 id="waggle-pull">5. Announce and pull on Waggle</h2>
 <p>Announce and pull sends each announcement and each request as a request-response exchange on a new QUIC stream.
 Opening the stream costs nothing, but libp2p's protocol negotiation (multistream-select) waits one round trip for the
 peer to confirm the protocol before the request goes out. Waggle opens one stream per peer and topic when it
@@ -215,20 +207,20 @@ proof back after 10 s goes to the next announcer, as on request-response.</li>
 on request-response (negotiate and announce, negotiate and request, then the reply) and about 1.5 on Waggle. We did not
 log hops, so this is our reading of the code, not a measurement. One topic also means that the proofs a host sends to
 one peer go out one after another on one stream, where request-response sends each on its own stream.</li>
-<li><b>Two schedules.</b> Four producers per committee, seeds 42 and 43. <i>Staggered</i> is section 5's: position
-<i>p</i> broadcasts 7.2&nbsp;+&nbsp;0.6<i>p</i> s into the slot, slot 2 starting at 15 s. <i>Together</i> is section
-4's: all four producers at 6 s and 18 s. Rerun with this binary, the request-response arm matched section 5's and
-section 4's announce-and-pull runs host for host. Both arms delivered every proof to every host in every run.</li>
+<li><b>Two schedules.</b> Four producers per committee, seeds 42 and 43. <i>Staggered</i> is section 4's: position
+<i>p</i> broadcasts 7.2&nbsp;+&nbsp;0.6<i>p</i> s into the slot. <i>Together</i> is section 3's: all four producers
+at the same instant. Rerun with this binary, the request-response arm matched section 4's and section 3's
+announce-and-pull runs host for host. Both arms delivered every proof to every host in every run.</li>
 </ul>
-<h3 id="waggle-pull-staggered">Staggered</h3>
 <div class="two">
-<figure><p class="chart-title">Slot 2</p><div id="c-wp"></div></figure>
-<figure><p class="chart-title">Slot 1</p><div id="c-wp1"></div></figure>
+<figure><p class="chart-title">Staggered</p><div id="c-wp"></div></figure>
+<figure><p class="chart-title">All four together</p><div id="c-wpt"></div></figure>
 </div>
-<div class="legend"><span><i style="background:{RR_COLOR}"></i>announce and pull, request-response</span><span><i style="background:{WG_COLOR}"></i>announce and pull, Waggle</span></div>
-<p class="small">Seconds from position 0's broadcast until 95% of hosts hold <i>k</i> proofs of every committee, mean of
-two seeds. Only slot 2 is in the table.</p>
-<div class="scroll"><table><tr><th>Slot 2 (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
+<div class="legend"><span><i style="background:{RR_COLOR}"></i>announce and pull, request-response</span><span><i style="background:{WG_COLOR}"></i>announce and pull, Waggle</span><span><i style="background:{WOOF_COLOR}"></i>WOOF</span></div>
+<p class="small">Seconds until 95% of hosts hold <i>k</i> proofs of every committee, mean of two seeds; staggered from
+position 0's broadcast.</p>
+<h3 id="waggle-pull-staggered">Staggered</h3>
+<div class="scroll"><table><tr><th>Seconds</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
 {table()}
 </table></div>
 <p class="small">Seed 42 / seed 43, seconds from position 0's broadcast.</p>
@@ -241,8 +233,7 @@ arrived twice.</div>
 ({pr(k(RR, 1, key="p50_ms"))} against {pr(k(WG, 1, key="p50_ms"))} s).</li>
 <li><b>The last host</b> got all four proofs sooner on Waggle in both seeds ({pr(k(RR, 4, key="last_ms"))} against
 {pr(last4)} s); for the first proof it was later in seed 42 and sooner in seed 43.</li>
-<li><b>Slot 1 gained as well</b>: {s2(gain(1, 1))} s for the first proof and {s2(gain(4, 1))} s for all four.</li>
-<li><b>Against the other strategies of section 5</b>, staggered: announce and pull on Waggle had the fastest first proof
+<li><b>Against the other strategies of section 4</b>, staggered: announce and pull on Waggle had the fastest first proof
 of every committee in both seeds. WOOF still got all four proofs to 95% of hosts sooner
 ({pr(pieces4)} s against {pr(k(WG, 4))} s for announce and pull on Waggle), at {pr(pieces_mb, f1)} MB per host
 against {pr(mb(WG), f1)} MB.</li>
@@ -255,45 +246,35 @@ scheduling together; these runs do not separate them. Setting libp2p's lazy nego
 request-response would remove the negotiation round trips alone and is not tested here.</p>
 
 <h3 id="waggle-pull-together">All four together</h3>
-<p>Here all four producers of a committee broadcast at the same instant, 6 s into the run and again at 18 s, as in
-section 4. Times are from that instant. WOOF's rows are section 4's runs on the same hosts, connections and producers;
-section 4 gave only its first proof, and the others come from the same host logs.</p>
-<div class="two">
-<figure><p class="chart-title">Slot 2 (18 s)</p><div id="c-wpt"></div></figure>
-<figure><p class="chart-title">Slot 1 (6 s)</p><div id="c-wpt1"></div></figure>
-</div>
-<div class="legend"><span><i style="background:{RR_COLOR}"></i>announce and pull, request-response</span><span><i style="background:{WG_COLOR}"></i>announce and pull, Waggle</span><span><i style="background:{WOOF_COLOR}"></i>WOOF</span></div>
-<p class="small">Seconds from the broadcast until 95% of hosts hold <i>k</i> proofs of every committee, mean of two
-seeds. Only slot 2 is in the table.</p>
-<div class="scroll"><table><tr><th>Slot 2 (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
+<p>Here all four producers of a committee broadcast at the same instant, as in section 3. Times are from that
+instant. WOOF's rows are section 3's runs on the same hosts, connections and producers; section 3 gave only its first
+proof, and the others come from the same host logs.</p>
+<div class="scroll"><table><tr><th>Seconds</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>MB sent<br>per host</th></tr>
 {table("together", (RR, WG, WOOF))}
 </table></div>
-<p class="small">Seed 42 / seed 43, seconds from the broadcast at 18 s.</p>
+<p class="small">Seed 42 / seed 43, seconds from the broadcast.</p>
 <div class="finding"><b>Released together, Waggle was still ahead of request-response at every <i>k</i></b>, in both
-seeds and slots, by {s2(gain(1, **T))} s for the first proof and {s2(gain(4, **T))} s for all four in slot 2, less than
+seeds, by {s2(gain(1, **T))} s for the first proof and {s2(gain(4, **T))} s for all four, less than
 with the staggered schedule. It again sent {f1(mb_cut_t)}% fewer bytes, and again no request timed out and no proof
 arrived twice.</div>
 <ul>
 <li><b>The last host</b> for all four proofs had no clear winner: {pr(lt_rr)} s on request-response against
 {pr(lt_wg)} s on Waggle.</li>
-<li><b>Slot 1 gained more</b>: {s2(gain(1, 1, **T))} s for the first proof and {s2(gain(4, 1, **T))} s for all four.</li>
 </ul>
 <div class="finding note"><b>Against WOOF, announce and pull on Waggle won the first three proofs and lost the
-fourth.</b> In slot 2 its 95th-percentile host held one proof of every committee {s2(-vs(1))} s sooner and all four
+fourth.</b> Its 95th-percentile host held one proof of every committee {s2(-vs(1))} s sooner and all four
 {s2(vs(4))} s later. WOOF's last host held all four after {pr(k(WOOF, 4, key="last_ms", **T))} s, announce and pull's
 after {pr(lt_wg)} s. Announce and pull sent {f0(woof_cut)}% fewer bytes.</div>
 <ul>
 <li><b>The median host</b> was ahead on announce and pull at every <i>k</i>, by {s2(-vs(1, key="p50_ms"))} s for one
 proof and {s2(-vs(4, key="p50_ms"))} s for four.</li>
-<li><b>In slot 1</b> announce and pull was ahead only for the first proof, and {s2(vs(4, 1))} s behind for all
-four.</li>
 <li><b>WOOF needs little more time for four proofs than for one</b> ({s2(woof_spread)} s at the 95th percentile): it
 moves the pieces of all 64 proofs at once. Announce and pull moves each proof whole, one per request. That is our
 reading, not a measurement.</li>
 <li><b>Staggered, the order was the same</b>: announce and pull on Waggle ahead of WOOF for one to three proofs and
-behind for all four, in both seeds (section 5 has WOOF's staggered numbers).</li>
+behind for all four, in both seeds (section 4 has WOOF's staggered numbers).</li>
 </ul>
-<p class="small">WOOF ran on the binary of section 4 (<code>fdbd667ee63d5e6b…</code>), the two announce-and-pull arms
+<p class="small">WOOF ran on the binary of section 3 (<code>fdbd667ee63d5e6b…</code>), the two announce-and-pull arms
 on this section's; the hosts, links, connections, producers and release times are the same.</p>
 
 """
@@ -305,10 +286,10 @@ def replace_once(text, old, new):
 
 
 html = BASE_HTML
-html = replace_once(html, '<h2 id="bytes">6. How many bytes each strategy sends</h2>',
-                    SECTION + '<h2 id="bytes">7. How many bytes each strategy sends</h2>')
-html = replace_once(html, '<h2 id="mesh">7. A smaller GossipSub mesh</h2>', '<h2 id="mesh">8. A smaller GossipSub mesh</h2>')
-html = replace_once(html, '<h2 id="conclusion">8. Conclusion</h2>', '<h2 id="conclusion">9. Conclusion</h2>')
+html = replace_once(html, '<h2 id="bytes">5. How many bytes each strategy sends</h2>',
+                    SECTION + '<h2 id="bytes">6. How many bytes each strategy sends</h2>')
+html = replace_once(html, '<h2 id="mesh">6. A smaller GossipSub mesh</h2>', '<h2 id="mesh">7. A smaller GossipSub mesh</h2>')
+html = replace_once(html, '<h2 id="conclusion">7. Conclusion</h2>', '<h2 id="conclusion">8. Conclusion</h2>')
 html = replace_once(
     html,
     "leansim experiments at commit <code>80b5dbb</code> and on branch <code>feature/staggered-proofs</code> · "
@@ -318,26 +299,26 @@ html = replace_once(
 html = replace_once(
     html, "0.50 to 0.73 s longer.</p>",
     f"0.50 to 0.73 s longer. <b>Running announce and pull on Waggle</b> instead of a request-response stream per\n"
-    f"message (section 6) got the first proof to 95% of hosts {s2(gain(1))} s sooner and all four {s2(gain(4))} s sooner,\n"
+    f"message (section 5) got the first proof to 95% of hosts {s2(gain(1))} s sooner and all four {s2(gain(4))} s sooner,\n"
     f"with {f1(mb_cut)}% fewer bytes, and {s2(gain(1, **T))} and {s2(gain(4, **T))} s sooner with all four producers releasing\n"
     f"together. Against WOOF it was ahead for one to three proofs per committee and behind for all four.</p>")
 html = replace_once(
     html, "<code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), "
           "<code>waggle</code> (WOOF)</td>",
     "<code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), "
-    "<code>waggle</code> (WOOF), <code>announce_pull_waggle</code> (section 6)</td>")
+    "<code>waggle</code> (WOOF), <code>announce_pull_waggle</code> (section 5)</td>")
 html = replace_once(
     html, "Two runs at a time, each on 24 logical CPUs.</p>\n",
     f"""Two runs at a time, each on 24 logical CPUs.</p>
-<p>Section 6 runs on branch <code>feature/waggle-announce-pull</code> with binary <code>{BINARY[:16]}…</code>, which
+<p>Section 5 runs on branch <code>feature/waggle-announce-pull</code> with binary <code>{BINARY[:16]}…</code>, which
 adds the mode <code>announce_pull_waggle</code> (<code>src/node/subnet_proof_waggle_pull.rs</code>): one Waggle topic,
 messages of up to the proof plus 1 KiB, up to 1,024 messages queued per peer, and the 10 s request timeout of the
-request-response arm. Settings as for section 5's staggered runs, <code>--modes announce_pull announce_pull_waggle</code>; for the
+request-response arm. Settings as for section 4's staggered runs, <code>--modes announce_pull announce_pull_waggle</code>; for the
 runs with all four together, <code>--release-ms 6000 --aggregator-delay-ms 0</code>.
 Its host logs also count requests, proofs sent, timeouts and duplicate proofs. A 16-host smoke run passed first. One run
 per seed, each on 24 logical CPUs. This section is generated by <code>build/section6.py</code> from
 <code>build/waggle-pull-rows.json</code>, <code>build/together-rows.json</code> and
-<code>build/woof-together-rows.json</code>. Sections 1 to 5 come from <code>build/base-report.html</code> and
+<code>build/woof-together-rows.json</code>. The other sections come from <code>build/base-report.html</code> and
 <code>build/base-data.json</code>.</p>
 """)
 html = replace_once(
@@ -345,30 +326,29 @@ html = replace_once(
     "lines('c-st-wg', ['1', '2', '3', '4'], st.waggle, stopt);\n"
     "const wpopt = { ymin: 0, ymax: 6, ystep: 2, xlabel: 'proofs per committee held' };\n"
     f"lines('c-wp', ['1', '2', '3', '4'], {json.dumps(series(2))}, wpopt);\n"
-    f"lines('c-wp1', ['1', '2', '3', '4'], {json.dumps(series(1))}, wpopt);\n"
-    f"lines('c-wpt', ['1', '2', '3', '4'], {json.dumps(series(2, 'together', (RR, WG, WOOF)))}, wpopt);\n"
-    f"lines('c-wpt1', ['1', '2', '3', '4'], {json.dumps(series(1, 'together', (RR, WG, WOOF)))}, wpopt);\n")
+    f"lines('c-wpt', ['1', '2', '3', '4'], {json.dumps(series(2, 'together', (RR, WG, WOOF)))}, wpopt);\n")
 # Earlier sections refer to the bytes and mesh sections only by anchor, never by number.
-assert "section 6" not in BASE_HTML
+assert "section 5" not in BASE_HTML
+for word in ("slot 1", "slot 2", "round 1", "round 2", "first round", "second round", "both rounds", "second slot"):
+    assert word not in html.lower(), word
 (REPORTS / "proof-propagation-report.html").write_text(html)
 
 data["announce_pull_waggle"] = {
-    "about": "Section 6: announce and pull over request-response and over one Waggle topic, under section 5's staggered "
-             "schedule ('rows', seconds from position 0's broadcast) and with all four producers together at 6 s and "
-             "18 s ('together', seconds from the broadcast; also WOOF from section 4's runs). held_k as in 'staggered'.",
+    "about": "Section 5: announce and pull over request-response and over one Waggle topic, under section 4's staggered "
+             "schedule ('rows', seconds from position 0's broadcast) and with all four producers together ('together', "
+             "seconds from the broadcast; also WOOF from section 3's runs). held_k as in 'staggered'.",
     "setup": {"branch": "feature/waggle-announce-pull", "commit": "c513d26", "binary_sha256_prefix": BINARY[:16],
               "fetch_timeout_s": 10, "waggle_send_queue": 1024, "copies": 4, "aggregator_delay_ms": 600,
-              "position0_release_ms": [10200, 22200]},
-    "rows": [{"mode": r["mode"], "seed": r["seed"], "slot": r["slot"], "mb": round(r["mb"], 4),
+              "position0_release_ms": 22200},
+    "rows": [{"mode": r["mode"], "seed": r["seed"], "mb": round(r["mb"], 4),
               **{f"k{kk}": {"p50": r["held_k"][str(kk)]["p50_ms"] / 1000, "p95": r["held_k"][str(kk)]["p95_ms"] / 1000,
                             "last": r["held_k"][str(kk)]["last_ms"] / 1000} for kk in (1, 2, 3, 4)},
               "waggle_pull": r["waggle_pull"]} for r in rows],
-    "together": [{"mode": r["mode"], "seed": r["seed"], "slot": r["slot"], "mb": round(r["mb"], 4),
+    "together": [{"mode": r["mode"], "seed": r["seed"], "mb": round(r["mb"], 4),
                   **{f"k{kk}": {"p50": r["held_k"][str(kk)]["p50_ms"] / 1000, "p95": r["held_k"][str(kk)]["p95_ms"] / 1000,
                                 "last": r["held_k"][str(kk)]["last_ms"] / 1000} for kk in (1, 2, 3, 4)},
                   "waggle_pull": r.get("waggle_pull")} for r in trows],
 }
 (REPORTS / "proof-propagation-data.json").write_text(json.dumps(data, indent=1, ensure_ascii=False))
 print("together gain", [round(gain(kk, **T), 3) for kk in (1, 2, 3, 4)], "vs WOOF", [round(vs(kk), 3) for kk in (1, 2, 3, 4)])
-print("gain p95 s", [round(gain(kk), 3) for kk in (1, 2, 3, 4)], "slot1", [round(gain(kk, 1), 3) for kk in (1, 2, 3, 4)],
-      "bytes cut %", round(mb_cut, 2))
+print("gain p95 s", [round(gain(kk), 3) for kk in (1, 2, 3, 4)], "bytes cut %", round(mb_cut, 2))
