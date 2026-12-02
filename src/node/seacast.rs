@@ -158,6 +158,29 @@ const OWED_SINGLE: usize = 16;
 const ASK_WAIT: f64 = 1.0;
 /// `NodeConfig::window_timeout`, in seconds, where the core's default is 0.5.
 const WINDOW_TIMEOUT: f64 = 0.1;
+/// `NodeConfig::r`, where the core's default is 2: the peers a source pushes a chunk
+/// to, and a host not of the fast class as it relays. At 0 those push nothing: they
+/// offer what they hold and are asked. A host whose uplink is busy with answers does
+/// not also push.
+const R: usize = 0;
+/// `NodeConfig::r_fast`, where the core's default is 6: the peers a host of the fast
+/// class pushes a chunk to as it relays. Wider, a chunk reaches a host from several
+/// fast hosts at once and most copies come after the proof is complete.
+const R_FAST: usize = 2;
+/// The asks a host keeps open with one peer (`NodeConfig::max_asks_per_peer`, the core's
+/// default being its largest group) are what that peer can send it before the host
+/// would ask another: the peer's uplink over `ASK_WAIT`, in chunks, shared among the
+/// peers it serves. The peer is taken to be of the slowest class and to serve 16 peers
+/// at once, of the 26 links a host has here; a chunk is taken at the codec's cut,
+/// without its path and frame head.
+const ASK_PEER_UPLINK_BPS: f64 = 12e6;
+const ASK_PEER_SERVES: f64 = 16.0;
+const CHUNK_BYTES: f64 = 16.0 * 1024.0;
+
+fn asks_per_peer() -> usize {
+    let chunks = ASK_PEER_UPLINK_BPS * ASK_WAIT / (8.0 * CHUNK_BYTES);
+    (chunks / ASK_PEER_SERVES).ceil().max(1.0) as usize
+}
 /// Messages of a peer kept from before its link is up, and the peers they are kept of.
 const EARLY_MESSAGES: usize = 8;
 const EARLY_PEERS: usize = 256;
@@ -265,6 +288,14 @@ pub struct Stats {
     pub links_refused: u64,
     /// Times a writer found the node's send window full.
     pub window_waits: u64,
+    /// Links by the peer's class, the time their send queues were full, and the links
+    /// whose queue was full a quarter second or more in all. Where classes are known.
+    pub fast_links: u64,
+    pub fast_busy_ms: u64,
+    pub fast_links_busy_250ms: u64,
+    pub other_links: u64,
+    pub other_busy_ms: u64,
+    pub other_links_busy_250ms: u64,
     pub holdings_received: u64,
     pub offers_received: u64,
     pub max_mesh: usize,
@@ -289,6 +320,12 @@ pub struct Seacast {
     /// What a peer sent before its link was up here: its stream to this host can open,
     /// and carry its JOIN, before this host's stream to it does.
     early: HashMap<PeerId, Vec<ObjectPieces>>,
+    /// The peers of the fast class, where the host is told them.
+    fast_peers: Option<HashSet<PeerId>>,
+    /// The node is told a link to a peer not of the fast class is slow.
+    adapt: bool,
+    /// The host takes only the chunks it asks for (`NodeConfig::pull_only`).
+    pull_only: bool,
     writes: Vec<(PeerId, ObjectPieces)>,
     heartbeat: f64,
     pub stats: Stats,
@@ -300,11 +337,42 @@ impl Seacast {
     pub fn new(
         node_id: u32,
         seed: u64,
-        _chunks: usize,
+        chunks: usize,
         proof_bytes: usize,
         uplink_mbps: u64,
         roster: impl IntoIterator<Item = ProofKey>,
     ) -> Self {
+        Self::with_classes(
+            node_id,
+            seed,
+            chunks,
+            proof_bytes,
+            uplink_mbps,
+            roster,
+            None,
+            false,
+            false,
+        )
+    }
+
+    /// As `new`, the host knowing which peers are of the fast class where `fast_peers`
+    /// is given: a link to any other peer is slow to the node from the start
+    /// (`SeacastNode::set_link_slow`). It stands for a host that could tell, which a
+    /// real one does from its send queues: here it is told.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_classes(
+        node_id: u32,
+        seed: u64,
+        _chunks: usize,
+        proof_bytes: usize,
+        uplink_mbps: u64,
+        roster: impl IntoIterator<Item = ProofKey>,
+        fast_peers: Option<HashSet<PeerId>>,
+        adapt: bool,
+        pull_only: bool,
+    ) -> Self {
+        // Without `adapt` the classes are kept for the report only.
+        let adapt = adapt && fast_peers.is_some();
         let roster: BTreeMap<ProofKey, PublicKey> = roster
             .into_iter()
             .map(|key| (key, node_keypair(key.producer).public()))
@@ -345,6 +413,19 @@ impl Seacast {
             // rate a host sends at: the core's default holds a host well under its
             // uplink, and a long one stops delivery.
             window_timeout: WINDOW_TIMEOUT,
+            // Asks open to one peer. The core's bound is a guard, far above what a
+            // peer answers in the time a proof takes: here it holds a host from
+            // queueing more at a peer than the peer will send before the proof is whole.
+            max_asks_per_peer: asks_per_peer(),
+            // An ask that bound holds back goes out as a chunk arrives and frees its
+            // place, not at the next heartbeat.
+            refill_asks: true,
+            r_fast: R_FAST,
+            r: R,
+            // The links to peers not of the fast class are told to the node as slow.
+            link_adaptive: adapt,
+            // The host pushes nothing and tells its peers, which push it nothing.
+            pull_only,
             order_key: order.finalize().into(),
             capacities,
             ..NodeConfig::default()
@@ -381,6 +462,9 @@ impl Seacast {
             peers: HashMap::new(),
             ready: BTreeSet::new(),
             early: HashMap::new(),
+            fast_peers,
+            adapt,
+            pull_only,
             writes: Vec::new(),
             heartbeat,
             stats: Stats::default(),
@@ -407,6 +491,11 @@ impl Seacast {
 
     pub fn take_writes(&mut self) -> Vec<(PeerId, ObjectPieces)> {
         std::mem::take(&mut self.writes)
+    }
+
+    /// Whether `p` is of the fast class, where the host is told the classes.
+    pub fn is_fast(&self, p: &PeerId) -> Option<bool> {
+        self.fast_peers.as_ref().map(|fast| fast.contains(p))
     }
 
     /// Links joined for the proof type.
@@ -498,10 +587,21 @@ impl Seacast {
         self.ready.insert(p);
         self.node
             .connect_peer(link, true, &mut self.env, &self.catalog);
+        if let Some(fast) = self.fast_peers.as_ref().filter(|_| self.adapt) {
+            self.node.set_link_slow(link, !fast.contains(&p));
+        }
         for m in self.early.remove(&p).unwrap_or_default() {
             self.receive(p, &m, now);
         }
         self.flush(now);
+        if self.pull_only {
+            // After the JOIN, which the flush wrote.
+            let mut frame = [0; seacast_waggle::MAX_CONTROL_FRAME];
+            let n = seacast_waggle::write_mode(PROOF, &WIRE, true, &mut frame);
+            if let Some(m) = message_of(&frame[..n]) {
+                self.writes.push((p, m));
+            }
+        }
     }
 
     pub fn link_down(&mut self, p: PeerId, now: Instant) {
@@ -724,6 +824,13 @@ impl Seacast {
                     }
                 }
             }
+            Ok(Message::Mode {
+                object_type,
+                pull_only,
+            }) if object_type == PROOF => {
+                self.node.set_peer_pull_only(link, pull_only);
+                return None;
+            }
             Ok(Message::Control(c)) if c.object_type() == PROOF => {
                 if let ControlMessage::Have(h) = &c {
                     if h.offer {
@@ -837,19 +944,21 @@ struct Out<'a> {
 }
 
 impl Out<'_> {
-    /// `frame` is an `ObjectPieces` behind its length, as seacast-waggle writes one.
     fn push(&mut self, frame: &[u8]) {
-        let Ok(Some((message, _))) = seacast_waggle::split_frame(frame, frame.len()) else {
-            return;
-        };
-        if let Ok(v) = seacast_waggle::decode_object_pieces(message) {
-            self.frames.push(ObjectPieces {
-                object_id: v.object_id.to_vec(),
-                metadata: (!v.metadata.is_empty()).then(|| v.metadata.to_vec()),
-                pieces: (!v.pieces.is_empty()).then(|| v.pieces.to_vec()),
-            });
-        }
+        self.frames.extend(message_of(frame));
     }
+}
+
+/// The Waggle message of `frame`, an `ObjectPieces` behind its length as
+/// seacast-waggle writes one.
+fn message_of(frame: &[u8]) -> Option<ObjectPieces> {
+    let (message, _) = seacast_waggle::split_frame(frame, frame.len()).ok()??;
+    let v = seacast_waggle::decode_object_pieces(message).ok()?;
+    Some(ObjectPieces {
+        object_id: v.object_id.to_vec(),
+        metadata: (!v.metadata.is_empty()).then(|| v.metadata.to_vec()),
+        pieces: (!v.pieces.is_empty()).then(|| v.pieces.to_vec()),
+    })
 }
 
 impl FrameOut<Body> for Out<'_> {
@@ -1108,6 +1217,108 @@ mod tests {
         host.link_up(past, now);
         assert_eq!(host.stats.links_refused, 1);
         assert!(host.links.contains_key(&past));
+    }
+
+    #[test]
+    fn a_host_told_its_peers_classes_pushes_to_the_fast_ones() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 0,
+        };
+        let now = Instant::now();
+        // Host 0 has four peers, of which 1 and 2 are fast.
+        let fast: HashSet<PeerId> = [peer(1), peer(2)].into_iter().collect();
+        let mut hosts: Vec<Seacast> = (0..5)
+            .map(|id| {
+                // Host 0 is of the fast class: the others push nothing here.
+                let uplink = if id == 0 { 1000 } else { 50 };
+                Seacast::with_classes(
+                    id,
+                    42,
+                    16,
+                    200_000,
+                    uplink,
+                    [key],
+                    Some(fast.clone()),
+                    true,
+                    false,
+                )
+            })
+            .collect();
+        for b in 1..5u32 {
+            hosts[0].link_up(peer(b), now);
+            hosts[b as usize].link_up(peer(0), now);
+        }
+        // The joins, both ways.
+        for _ in 0..4 {
+            for from in 0..5 {
+                for (to_peer, m) in hosts[from].take_writes() {
+                    hosts[from].write_done(to_peer, now);
+                    let to = (0..5).find(|&i| peer(i) == to_peer).unwrap() as usize;
+                    hosts[to].receive(peer(from as u32), &m, now);
+                }
+            }
+        }
+        hosts[0].release(key, &proof(200_000), now).unwrap();
+        let mut pushed: HashMap<PeerId, usize> = HashMap::new();
+        for _ in 0..400 {
+            let writes = hosts[0].take_writes();
+            if writes.is_empty() {
+                break;
+            }
+            for (to_peer, m) in writes {
+                hosts[0].write_done(to_peer, now);
+                *pushed.entry(to_peer).or_default() += usize::from(m.pieces.is_some());
+            }
+        }
+        let to = |id: u32| pushed.get(&peer(id)).copied().unwrap_or(0);
+        // A source pushes each chunk to `R` peers, the core's rule for a source of
+        // either class: with `R` at 0 it pushes nothing and is asked for all.
+        if R == 0 {
+            assert_eq!(to(1) + to(2) + to(3) + to(4), 0, "{pushed:?}");
+            return;
+        }
+        assert!(to(1) > 0 && to(2) > 0, "{pushed:?}");
+        assert_eq!(
+            to(3) + to(4),
+            0,
+            "nothing is pushed on a slow link while fast ones take it"
+        );
+    }
+
+    #[test]
+    fn pull_only_hosts_push_nothing_and_still_get_the_proof() {
+        let key = ProofKey {
+            subnet: 4,
+            producer: 0,
+        };
+        let mut now = Instant::now();
+        let mut hosts: Vec<Seacast> = (0..4)
+            .map(|id| Seacast::with_classes(id, 42, 16, 200_000, 50, [key], None, false, true))
+            .collect();
+        for a in 0..4u32 {
+            for b in 0..4u32 {
+                if a != b {
+                    hosts[a as usize].link_up(peer(b), now);
+                }
+            }
+        }
+        run(&mut hosts, &mut now, |_, _| false);
+        hosts[0].release(key, &proof(200_000), now).unwrap();
+        let done = run(&mut hosts, &mut now, |_, _| false);
+        assert_eq!(done.len(), 3, "every other host holds the proof");
+        for h in &hosts {
+            assert_eq!(h.stats.pushes, 0, "host {} pushed", h.node_id);
+            assert_eq!(h.stats.decode_failures, 0);
+            assert_eq!(h.stats.penalties, 0);
+        }
+        assert!(hosts[0].stats.answers > 0);
+    }
+
+    #[test]
+    fn the_ask_bound_follows_the_slow_uplink() {
+        // 12 Mbit/s for 1 s is 91 chunks of 16 KiB, among 16 peers.
+        assert_eq!(asks_per_peer(), 6);
     }
 
     #[test]

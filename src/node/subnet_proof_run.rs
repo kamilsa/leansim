@@ -56,6 +56,13 @@ pub struct Settings {
     /// 1 Gbit/s also striping, card 13). Only the SEACAST arm reads it.
     #[serde(default)]
     fast_hosts: Vec<u32>,
+    /// The SEACAST arm's hosts are told which peers are fast hosts, and treat a link to
+    /// any other as slow.
+    #[serde(default)]
+    link_classes: bool,
+    /// The SEACAST arm's hosts push nothing and take only what they ask for.
+    #[serde(default)]
+    pull_only: bool,
     /// Proof rounds: the same producers release new proofs every `slot_ms`, round `r`
     /// at `release_ms + r * slot_ms`. Round `r` names its proofs `subnet + r * ROUND_SUBNETS`,
     /// so each round's proofs are new objects with their own data and root.
@@ -178,11 +185,13 @@ fn counters(run: &Run<'_>) -> Result<serde_json::Value> {
 /// `after - before` for counters; gauges (mesh sizes) keep their `after` value.
 fn difference(after: &serde_json::Value, before: &serde_json::Value) -> serde_json::Value {
     // `links_refused` too: a link is refused at start, before any round's count begins.
-    const GAUGES: [&str; 4] = [
+    const GAUGES: [&str; 6] = [
         "max_mesh",
         "min_mesh_at_release",
         "mesh_at_end",
         "links_refused",
+        "fast_links",
+        "other_links",
     ];
     match (after, before) {
         (serde_json::Value::Object(a), serde_json::Value::Object(b)) => a
@@ -491,7 +500,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
     let seacast = (settings.mode == Mode::Seacast).then(|| {
         let fast = settings.fast_hosts.contains(&cfg.node_id);
         ProofSeacast::new(
-            Seacast::new(
+            Seacast::with_classes(
                 cfg.node_id,
                 experiment.geo_seed,
                 settings.chunks,
@@ -502,6 +511,15 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                     experiment.network_defaults.uplink_mbps
                 },
                 roster.iter().copied(),
+                Some(
+                    settings
+                        .fast_hosts
+                        .iter()
+                        .map(|&id| crate::network::swarm::peer_id_for(id))
+                        .collect(),
+                ),
+                settings.link_classes,
+                settings.pull_only,
             ),
             waggle_topic.clone(),
         )
@@ -772,6 +790,8 @@ mod tests {
                 chunks: 64,
                 producers: vec![key],
                 fast_hosts: Vec::new(),
+                link_classes: false,
+                pull_only: false,
                 rounds: 1,
                 slot_ms: 0,
                 aggregator_delay_ms: 0,

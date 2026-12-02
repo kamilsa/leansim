@@ -50,6 +50,7 @@ def make_network_case(args, seed, copies):
         "gossipsub_mesh_outbound_min": 2, "gossipsub_heartbeat_interval_ms": 300,
         "gossipsub_idontwant_threshold_bytes": args.idontwant_bytes,
         "network_defaults": {"uplink_mbps": 25, "downlink_mbps": 50, "latency_ms": 50},
+        "supernode_fraction": getattr(args, "supernode_fraction", 0.05),
     })
     SHADOW["validate_experiment"](exp)
     nodes = SHADOW["assign_nodes"](exp)
@@ -134,6 +135,8 @@ def generate(path, mode, case, args):
                 "commitment_lead_ms": args.commitment_lead_ms, "chunks": args.chunks, "producers": producers,
                 # SEACAST's fast class (card 17, and striping at 1 Gbit/s): the supernodes.
                 "fast_hosts": sorted(n["node_id"] for n in nodes if n.get("uplink_mbps", 0) >= 500),
+                "link_classes": getattr(args, "link_classes", False),
+                "pull_only": getattr(args, "pull_only", False),
                 "rounds": args.rounds, "slot_ms": args.slot_ms,
                 "aggregator_delay_ms": getattr(args, "aggregator_delay_ms", 0)}
     json_write(path / "proof-settings.json", settings)
@@ -313,6 +316,12 @@ def build_parser():
     parser.add_argument("--gossip-mesh", nargs=3, type=int, metavar=("LOW", "TARGET", "HIGH"),
                         help="Override runtime GossipSub mesh degrees without changing seed connections")
     parser.add_argument("--dials", type=int, default=12)
+    parser.add_argument("--link-classes", action="store_true",
+                        help="SEACAST: a host is told which peers are supernodes and treats links to others as slow")
+    parser.add_argument("--pull-only", action="store_true",
+                        help="SEACAST: every host pushes nothing and takes only the chunks it asks for")
+    parser.add_argument("--supernode-fraction", type=float, default=0.05,
+                        help="Share of hosts with 1 Gbit/s links in a generated network (--nodes)")
     parser.add_argument("--proof-bytes", type=int, default=200_000)
     parser.add_argument("--chunks", type=int, default=16)
     parser.add_argument("--release-ms", type=int, default=5000)

@@ -36,6 +36,10 @@ pub(crate) struct ProofSeacast {
     links: BTreeMap<PeerId, Link>,
     senders: BTreeMap<PeerId, PieceSender>,
     busy: BTreeSet<PeerId>,
+    /// When each busy peer's queue filled, and the time each peer's queue has been
+    /// full in all: what a host could tell of a link from its own send queue.
+    busy_since: BTreeMap<PeerId, Instant>,
+    busy_for: BTreeMap<PeerId, Duration>,
 }
 
 impl ProofSeacast {
@@ -46,6 +50,8 @@ impl ProofSeacast {
             links: BTreeMap::new(),
             senders: BTreeMap::new(),
             busy: BTreeSet::new(),
+            busy_since: BTreeMap::new(),
+            busy_for: BTreeMap::new(),
         }
     }
 
@@ -68,6 +74,7 @@ impl ProofSeacast {
                             self.inner.write_done(peer, now);
                         } else {
                             self.busy.insert(peer);
+                            self.busy_since.entry(peer).or_insert(now);
                         }
                     }
                     // The stream went away under the write: the link goes down next.
@@ -104,10 +111,18 @@ impl ProofSeacast {
             .collect();
         for peer in ready {
             self.busy.remove(&peer);
+            self.idle(peer, now);
             self.inner.write_done(peer, now);
         }
         self.inner.on_timer(now);
         self.pump(now);
+    }
+
+    /// `peer`'s queue has room again.
+    fn idle(&mut self, peer: PeerId, now: Instant) {
+        if let Some(since) = self.busy_since.remove(&peer) {
+            *self.busy_for.entry(peer).or_default() += now.saturating_duration_since(since);
+        }
     }
 
     fn link(&mut self, peer: PeerId, id: ConnectionId) -> Option<&mut Link> {
@@ -234,6 +249,35 @@ impl ProofSeacast {
     pub(crate) fn stats(&self) -> Stats {
         let mut stats = self.inner.stats.clone();
         stats.max_mesh = stats.max_mesh.max(self.inner.mesh_size());
+        // Queue-full time by the peer's class, where the host is told the classes.
+        let now = Instant::now();
+        for (peer, link) in self.senders.keys().map(|p| (*p, ())) {
+            let _ = link;
+            let Some(fast) = self.inner.is_fast(&peer) else {
+                continue;
+            };
+            let open = self.busy_since.get(&peer).map_or(Duration::ZERO, |since| {
+                now.saturating_duration_since(*since)
+            });
+            let ms =
+                (self.busy_for.get(&peer).copied().unwrap_or_default() + open).as_millis() as u64;
+            let (links, total, over) = if fast {
+                (
+                    &mut stats.fast_links,
+                    &mut stats.fast_busy_ms,
+                    &mut stats.fast_links_busy_250ms,
+                )
+            } else {
+                (
+                    &mut stats.other_links,
+                    &mut stats.other_busy_ms,
+                    &mut stats.other_links_busy_250ms,
+                )
+            };
+            *links += 1;
+            *total += ms;
+            *over += u64::from(ms >= 250);
+        }
         stats
     }
 
