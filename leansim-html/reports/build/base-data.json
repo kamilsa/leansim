@@ -21,14 +21,13 @@
   "ready": "hosts ready by the end of the run",
   "mb": "MB written to QUIC streams per host from 0.5 s before the release to the end of the run",
   "overhead_kb_per_proof": "kB per host and proof above one copy of the proof, from the same bytes",
-  "mesh": "GossipSub mesh low/target/high; null where no GossipSub mesh is used",
+  "mesh": "GossipSub mesh low/target/high for the whole proof; null for the other strategies",
   "deliveries/possible": "complete proofs received by hosts other than their producer",
   "messages_signed/unsigned": "WOOF piece messages sent with and without the root signature, all hosts"
  },
  "strategies": {
   "announce_pull": "announce and pull, whole proof",
   "gossipsub": "whole proof as one GossipSub message",
-  "pieces": "64 pieces on GossipSub; Merkle path and the 2,400-byte root signature in every piece message",
   "waggle": "WOOF (Waggle Proofs): 64 pieces on Waggle; Merkle path in every piece message, root signature only while the peer may lack it"
  },
  "network": {
@@ -637,40 +636,6 @@
    "possible": 237568,
    "all_p95": 6.538,
    "overhead_kb_per_proof": 1133.9930168453743
-  },
-  {
-   "strategy": "pieces",
-   "copies": 4,
-   "seed": 42,
-   "mesh": "3/4/6",
-   "p50": 7.114,
-   "p95": 12.464,
-   "p99": 14.808,
-   "last": 19.484,
-   "by4": 669,
-   "ready": 3713,
-   "mb": 112.72300881739832,
-   "deliveries": 237535,
-   "possible": 237568,
-   "all_p95": 16.628,
-   "overhead_kb_per_proof": 1561.3508775712023
-  },
-  {
-   "strategy": "pieces",
-   "copies": 4,
-   "seed": 43,
-   "mesh": "3/4/6",
-   "p50": 6.803,
-   "p95": 12.525,
-   "p99": 15.156,
-   "last": 18.729,
-   "by4": 682,
-   "ready": 3711,
-   "mb": 112.27654822111501,
-   "deliveries": 237451,
-   "possible": 237568,
-   "all_p95": 16.589,
-   "overhead_kb_per_proof": 1554.3749307542755
   },
   {
    "strategy": "waggle",

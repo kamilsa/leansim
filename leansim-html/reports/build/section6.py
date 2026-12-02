@@ -303,9 +303,9 @@ html = replace_once(
     f"with {f1(mb_cut)}% fewer bytes, and {s2(gain(1, **T))} and {s2(gain(4, **T))} s sooner with all four producers releasing\n"
     f"together. Against WOOF it was ahead for one to three proofs per committee and behind for all four.</p>")
 html = replace_once(
-    html, "<code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), "
+    html, "<code>announce_pull</code>, <code>gossipsub</code>, "
           "<code>waggle</code> (WOOF)</td>",
-    "<code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), "
+    "<code>announce_pull</code>, <code>gossipsub</code>, "
     "<code>waggle</code> (WOOF), <code>announce_pull_waggle</code> (section 5)</td>")
 html = replace_once(
     html, "Two runs at a time, each on 24 logical CPUs.</p>\n",

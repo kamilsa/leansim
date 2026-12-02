@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Propagating committee proofs: four strategies</title>
+<title>Propagating committee proofs: three strategies</title>
 
 <style>
 :root {
@@ -89,18 +89,16 @@ i.sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; mar
 <body>
 <main>
 
-<h1>Propagating committee proofs: four strategies</h1>
+<h1>Propagating committee proofs: three strategies</h1>
 <p class="sub">leansim experiments at commit <code>80b5dbb</code> and on branch <code>feature/staggered-proofs</code> · updated 27 November 2026 · Shadow simulations of 16 committees on 3,713 hosts</p>
 
 <div class="summary">
-<p><b>Summary.</b> Every proof of every committee has to reach every host. We compared four ways of spreading 200 kB
-proofs: announce and pull, the whole proof on GossipSub, signed Merkle pieces on GossipSub (EIP-8411 style), and the same
-pieces on Waggle, which we call <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs).
+<p><b>Summary.</b> Every proof of every committee has to reach every host. We compared three ways of spreading 200 kB
+proofs: announce and pull, the whole proof on GossipSub, and signed Merkle pieces on Waggle, which we call <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs).
 <b>WOOF was fastest with one and two proofs per committee. With four, announce and pull took the lead</b>
 (2.05 against 2.87 s) while sending
 45% fewer bytes; WOOF kept the shorter tail in one of the two
-seeds and the only full coverage by 4 s in every run. Pieces on
-GossipSub were still the slowest and the heaviest. <b>Staggering a committee's four aggregators 0.6 s apart, as the pq
+seeds and the only full coverage by 4 s in every run. <b>Staggering a committee's four aggregators 0.6 s apart, as the pq
 spec does</b> (section 4), got the first proof of every committee to 95% of hosts on average
 0.85 s sooner for the whole proof, no sooner
 for WOOF and 0.41 s later for announce and pull; all four proofs took
@@ -117,7 +115,7 @@ a lossless network. Baseline: the whole proof on GossipSub at the mesh-8 setting
 <figure>
 <p class="chart-title">Seconds until 95% of hosts hold a proof for every committee, four proofs per committee</p>
 <div id="c-head"></div>
-<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
+<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#009E73"></i>WOOF</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
 <figcaption>3,713 hosts, 64 proofs of 200,000 bytes released at the same instant. Mean of two seeds. Mesh settings are GossipSub's low / target / high. Announce and pull
 and WOOF send nothing over a GossipSub mesh.</figcaption>
 </figure>
@@ -128,9 +126,7 @@ and WOOF send nothing over a GossipSub mesh.</figcaption>
 <li><b>Workload.</b> 16 committees, each with 1, 2 or 4 producers, so 16, 32 or 64 proofs. Every producer
 releases a 200,000-byte synthetic proof, all at the same instant (section 4 staggers them). Times are from the
 release.</li>
-<li><b>Coverage.</b> Every host became ready in every run, except 2 hosts in one run of pieces on GossipSub. All
-strategies but pieces on GossipSub delivered every proof to every host; pieces on GossipSub ended 33 and 117
-deliveries short of 237,568.</li>
+<li><b>Coverage.</b> Every strategy delivered every proof to every host in every run.</li>
 </ul>
 
 <h3 id="network">Network</h3>
@@ -178,11 +174,11 @@ retransmissions, so it is not wire bytes.</li>
 proof cannot go below 1.</li>
 </ul>
 
-<h2 id="strategies">2. The four strategies</h2>
+<h2 id="strategies">2. The three strategies</h2>
 <figure>
 <svg viewBox="0 0 720 510" role="img" aria-labelledby="st-title st-desc">
   <title id="st-title">What two neighbouring hosts exchange under each strategy</title>
-  <desc id="st-desc">Four panels, time running downwards. Announce and pull sends an announcement, a request and the whole proof. GossipSub sends the whole proof on every mesh link, including to hosts that already hold it. Pieces on GossipSub send many small pieces on every mesh link, each with the root signature. WOOF pushes a first piece with the root signature and further pieces without it, then advertises its inventory and serves requests for missing pieces.</desc>
+  <desc id="st-desc">Three panels, time running downwards. Announce and pull sends an announcement, a request and the whole proof. GossipSub sends the whole proof on every mesh link, including to hosts that already hold it. WOOF pushes a first piece with the root signature and further pieces without it, then advertises its inventory and serves requests for missing pieces.</desc>
   <defs>
     <marker id="p4o" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" fill="#D55E00"/></marker>
     <marker id="p4b" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" fill="#0072B2"/></marker>
@@ -190,10 +186,9 @@ proof cannot go below 1.</li>
     <marker id="p4p" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" fill="#8e5ea2"/></marker>
     <marker id="s4o" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#D55E00"/></marker>
     <marker id="s4b" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#0072B2"/></marker>
-    <marker id="m4o" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#D55E00"/></marker>
     <marker id="m4b" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#0072B2"/></marker>
   </defs>
-  <g stroke="#e3e7ec"><line x1="360" y1="8" x2="360" y2="502"/><line x1="8" y1="255" x2="712" y2="255"/></g>
+  <g stroke="#e3e7ec"><line x1="360" y1="8" x2="360" y2="247"/><line x1="8" y1="255" x2="712" y2="255"/></g>
 
   <g>
     <text x="180" y="24" text-anchor="middle" class="d-title">1. Announce and pull</text>
@@ -225,22 +220,8 @@ proof cannot go below 1.</li>
     <text x="180" y="243" text-anchor="middle" class="d-muted">every mesh peer forwards the whole proof</text>
   </g>
 
-  <g transform="translate(0 255)">
-    <text x="180" y="24" text-anchor="middle" class="d-title">3. Pieces on GossipSub (EIP-8411 style)</text>
-    <text x="70" y="48" text-anchor="middle" class="d-text">A</text><text x="180" y="48" text-anchor="middle" class="d-text">B</text><text x="290" y="48" text-anchor="middle" class="d-text">C</text>
-    <g stroke="#5f6b7a" stroke-width="1.5"><line x1="70" y1="58" x2="70" y2="204"/><line x1="180" y1="58" x2="180" y2="204"/><line x1="290" y1="58" x2="290" y2="204"/></g>
-    <g stroke="#0072B2" stroke-width="3" marker-end="url(#m4b)">
-      <line x1="70" y1="70" x2="174" y2="94"/><line x1="70" y1="88" x2="174" y2="112"/><line x1="70" y1="106" x2="174" y2="130"/><line x1="70" y1="124" x2="174" y2="148"/><line x1="70" y1="142" x2="174" y2="166"/>
-    </g>
-    <g stroke="#D55E00" stroke-width="3" marker-end="url(#m4o)">
-      <line x1="290" y1="80" x2="186" y2="104"/><line x1="290" y1="98" x2="186" y2="122"/><line x1="290" y1="116" x2="186" y2="140"/><line x1="290" y1="134" x2="186" y2="158"/><line x1="290" y1="152" x2="186" y2="176"/>
-    </g>
-    <text x="180" y="226" text-anchor="middle" class="d-out">8.8 × the one-copy bytes</text>
-    <text x="180" y="243" text-anchor="middle" class="d-muted">64 pieces per proof, each with the root signature</text>
-  </g>
-
-  <g transform="translate(360 255)">
-    <text x="180" y="24" text-anchor="middle" class="d-title">4. WOOF: pieces on Waggle</text>
+  <g transform="translate(180 255)">
+    <text x="180" y="24" text-anchor="middle" class="d-title">3. WOOF: pieces on Waggle</text>
     <text x="60" y="48" text-anchor="middle" class="d-text">A</text><text x="170" y="48" text-anchor="middle" class="d-text">B</text>
     <g stroke="#5f6b7a" stroke-width="1.5"><line x1="60" y1="58" x2="60" y2="204"/><line x1="170" y1="58" x2="170" y2="204"/></g>
     <line x1="60" y1="62" x2="164" y2="78" stroke="#0072B2" stroke-width="3" marker-end="url(#m4b)"/>
@@ -269,16 +250,11 @@ requests the proof from the first announcer, keeps one request open per proof, a
 request fails. It announces only after the whole proof has arrived, so each hop adds a full 200 kB transfer.</li>
 <li><b>Whole proof on GossipSub.</b> The producer publishes the proof as one message on a global proof topic. Mesh
 peers forward it when they hold all of it. IDONTWANT is enabled for messages above 1,000 bytes.</li>
-<li><b>Pieces, in both piece strategies.</b> The producer cuts the proof into 64 pieces of 3,125 bytes, builds a Merkle
+<li><b>WOOF: pieces on Waggle.</b> <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs) is our name for this design. The producer cuts the proof into 64 pieces of 3,125 bytes, builds a Merkle
 tree over them and signs only the root, with one 2,400-byte signature per proof. Every piece travels with its 192-byte
 Merkle path. A receiver recomputes the root from the piece and the path, verifies the producer's signature over that
 root once per proof, and holds the proof to it. There is no erasure coding: a host needs all 64 pieces of the same
-producer.</li>
-<li><b>Pieces on GossipSub.</b> The producer publishes the pieces as 64 separate messages on one global topic, and
-every message carries the signature, because a publisher cannot know which receivers already hold it. A piece message
-is 3,125 + 192 + 2,400 bytes. A host verifies a piece before it forwards it. This adapts the chunked GossipSub path of
-the EIP-8411 draft.</li>
-<li><b>WOOF: pieces on Waggle.</b> <a href="https://notes.ethereum.org/@kamilsa/rk_I4TMJme">WOOF</a> (Waggle Proofs) is our name for this design. The pieces travel on Waggle streams between connected hosts, with no GossipSub involved. A
+producer. The pieces travel on Waggle streams between connected hosts, with no GossipSub involved. A
 host adds the signature to a piece only while the peer may lack it: it leaves it out once the peer has advertised or
 sent a piece of that proof, or once it has queued the peer a signed piece. A receiver refuses a piece without a
 signature while it holds no signed root. A host pushes each piece to at most two peers, picking those with the shortest
@@ -293,9 +269,9 @@ peer. The policy sits in the application; the vendored Waggle library is unchang
 <figure><p class="chart-title">95th-percentile host ready (s)</p><div id="c-p95"></div></figure>
 <figure><p class="chart-title">MB sent per host</p><div id="c-mb"></div></figure>
 </div>
-<div class="legend" style="margin-bottom:14px"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
+<div class="legend" style="margin-bottom:14px"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#009E73"></i>WOOF</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
 <p class="small">Mean of two seeds, GossipSub at the mesh-8 setting. The horizontal axis is the number of
-proofs per committee. Pieces on GossipSub were run with four proofs per committee only and are in the table.</p>
+proofs per committee.</p>
 <div class="scroll"><table><tr><th>Strategy</th><th>Median<br>host (s)</th><th>95th-percentile<br>host (s)</th><th>Last<br>host (s)</th><th>MB sent<br>per host</th><th>× one<br>copy</th></tr>
 <tr class="grp"><td colspan="6">One proof per committee: 16 proofs, 3.20 MB per host for one copy of each</td></tr>
 <tr><td>Announce and pull</td><td>2.16 / 2.00</td><td>3.05 / 2.83</td><td>3.96 / 3.67</td><td>3.3 / 3.3</td><td>1.02 / 1.02</td></tr>
@@ -311,7 +287,6 @@ proofs per committee. Pieces on GossipSub were run with four proofs per committe
 <tr class="best"><td>Announce and pull</td><td>1.43 / 1.48</td><td>2.03 / 2.07</td><td>4.44 / 2.94</td><td>13.1 / 13.1</td><td>1.02 / 1.02</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1.67 / 1.72</td><td>3.17 / 3.14</td><td>6.93 / 6.39</td><td>85.9 / 85.4</td><td>6.71 / 6.67</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;3/4/6</td><td>1.77 / 1.75</td><td>3.14 / 3.27</td><td>9.95 / 7.06</td><td>70.9 / 70.7</td><td>5.54 / 5.53</td></tr>
-<tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>7.11 / 6.80</td><td>12.46 / 12.53</td><td>19.48 / 18.73</td><td>112.7 / 112.3</td><td>8.81 / 8.77</td></tr>
 <tr><td>WOOF</td><td>2.43 / 2.44</td><td>2.87 / 2.88</td><td>3.38 / 3.45</td><td>23.7 / 23.7</td><td>1.86 / 1.85</td></tr>
 </table></div>
 <p class="small">Each cell is seed 42 / seed 43. Mesh settings are GossipSub's low/target/high. 3,713 hosts.
@@ -335,9 +310,6 @@ other way, from 1.43 to 2.87 s. We did not test more than four.</li>
 the one-copy bytes. It comes second with one proof per committee, ties announce and pull
 for second with two (each ahead in one seed), and with four comes after announce and pull and WOOF, at 3.17 / 3.14 s; its last host needs
 6.93 / 6.39 s.</li>
-<li><b>Pieces on GossipSub are the slowest and the heaviest.</b> With four proofs per committee the 95th-percentile host
-needs 12.46 / 12.53 s and the last 19.5 / 18.7 s; only 669 and
-682 hosts are ready by 4 s, and a host sends 112 MB.</li>
 </ul>
 
 <h2 id="staggered">4. Staggered aggregators (pq spec)</h2>
@@ -423,7 +395,7 @@ are within 0.17 s of the four-proof rows of section 3.</p>
 <figure>
 <p class="chart-title">Bytes sent per host, as a multiple of one copy of every proof (four proofs per committee)</p>
 <div id="c-ratio"></div>
-<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#0072B2"></i>pieces on GossipSub</span><span><i style="background:#009E73"></i>WOOF (pieces on Waggle)</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
+<div class="legend"><span><i style="background:#8a8f98"></i>whole proof on GossipSub</span><span><i style="background:#009E73"></i>WOOF</span><span><i style="background:#E69F00"></i>announce and pull</span></div>
 <figcaption>One copy of each of the 64 proofs for every other host is 12.80 MB per host. Mean of two
 seeds.</figcaption>
 </figure>
@@ -431,7 +403,6 @@ seeds.</figcaption>
 <tr><td>Announce and pull</td><td>5 / 5</td><td>5 / 5</td><td>5 / 5</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1071 / 1064</td><td>1166 / 1158</td><td>1143 / 1134</td></tr>
 <tr><td>Whole proof on GossipSub, mesh&nbsp;3/4/6</td><td>–</td><td>–</td><td>908 / 905</td></tr>
-<tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>–</td><td>–</td><td>1561 / 1554</td></tr>
 <tr><td>WOOF</td><td>165 / 164</td><td>153 / 151</td><td>171 / 170</td></tr>
 </table></div>
 <p class="small">Seed 42 / seed 43. The proof itself is 200 kB. Overhead is everything else a host sends
@@ -441,16 +412,13 @@ per proof: duplicates, Merkle paths, signatures, framing and control messages.</
 announcements, requests and framing.</li>
 <li><b>Whole proof on GossipSub: 6.3 to 6.8</b> at the mesh-8
 setting, with IDONTWANT enabled. We did not measure how the excess splits between mesh forwards and gossip.</li>
-<li><b>Pieces on GossipSub: 8.79</b> at the mesh-4 setting. A piece message is 5,717
-bytes for 3,125 bytes of proof, so one copy of every piece already costs 1.83 times the proof.</li>
 <li><b>WOOF: 1.76 to 1.86.</b> The Merkle paths add 6.1% to every
 piece. The signature rides on 12 to 15% of the piece
 messages, 11.8 to 13.8 per host and proof, and makes up
 7.6 to 9.1% of the bytes.</li>
 </ul>
 <p>For scale, a 50 Mbit/s uplink moves 6.25 MB per second. With four proofs per committee the whole proof on GossipSub
-sends 86 MB per host on average and pieces on GossipSub 112 MB, about
-14 and 18 s of such an uplink, against
+sends 86 MB per host on average, about 14 s of such an uplink, against
 2.1 s for announce and pull and 3.8 s for WOOF. These are
 averages; we recorded neither queues nor per-host bytes, and the 1 Gbit/s hosts likely send more.</p>
 
@@ -469,7 +437,6 @@ times the one-copy bytes.</div>
 what matters: the 95th percentile, the tail or the bytes.</p>
 <div class="scroll"><table><tr><th>Four proofs per committee, mean of two seeds</th><th>Median host</th><th>95th-percentile host</th><th>Last host</th><th>MB sent per host</th></tr>
 <tr class="base"><td>Whole proof on GossipSub, mesh&nbsp;4/8/12</td><td>1.69 s</td><td>3.15 s</td><td>6.66 s</td><td>85.6</td></tr>
-<tr><td>Pieces on GossipSub, mesh&nbsp;3/4/6</td><td>6.96 s</td><td>12.49 s</td><td>19.11 s</td><td>112.5</td></tr>
 <tr class="best"><td>WOOF</td><td>2.44 s</td><td>2.87 s</td><td>3.41 s</td><td>23.7</td></tr>
 <tr class="best"><td>Announce and pull</td><td>1.46 s</td><td>2.05 s</td><td>3.69 s</td><td>13.1</td></tr>
 </table></div>
@@ -483,8 +450,7 @@ a short push followed by rarest-first requests) is the fastest with one and two 
 strategy with every host ready by 4 s in every run, at 1.8 to 1.9 times
 the one-copy bytes.</li>
 <li><b>The whole proof on GossipSub</b> sends more
-than six times the one-copy bytes. <b>Pieces on GossipSub</b> with the signature in every
-piece do not keep up with a 12 s slot at four proofs per committee.</li>
+than six times the one-copy bytes.</li>
 </ul>
 <p class="small">These are proof transfers only: the runs carry no signature traffic or proving, which would
 compete for the same uplinks in a real slot.</p>
@@ -494,19 +460,19 @@ FANOUT = 2; PUSH_WINDOW = 250 ms; ANNOUNCE_INTERVAL = 50 ms; REQUEST_DELAY = 100
 <h2 id="appendix">Appendix: settings and data</h2>
 <p>Sections 1 to 3 run at commit <code>80b5dbb</code> with binary <code>fdbd667ee63d5e6b…</code>.</p>
 <div class="scroll"><table><tr><th>Where</th><th>Setting</th><th>Meaning</th></tr>
-<tr><td><code>scripts/subnet-proof-campaign.py</code></td><td><code>--modes</code></td><td style="text-align:left;white-space:normal"><code>announce_pull</code>, <code>gossipsub</code>, <code>eip8411</code> (pieces on GossipSub), <code>waggle</code> (WOOF)</td></tr>
+<tr><td><code>scripts/subnet-proof-campaign.py</code></td><td><code>--modes</code></td><td style="text-align:left;white-space:normal"><code>announce_pull</code>, <code>gossipsub</code>, <code>waggle</code> (WOOF)</td></tr>
 <tr><td></td><td><code>--network-config</code></td><td style="text-align:left;white-space:normal">Reuse an experiment's hosts, placement, links and peer graph; here the 32k-mix network with <code>nodes_3713_mix.csv</code></td></tr>
 <tr><td></td><td><code>--copies 1 2 4</code></td><td style="text-align:left;white-space:normal">Producers per committee</td></tr>
 <tr><td></td><td><code>--proof-bytes 200000 --chunks 64</code></td><td style="text-align:left;white-space:normal">Proof size and number of pieces</td></tr>
 <tr><td></td><td><code>--rounds 2 --slot-ms 12000 --release-ms 6000</code></td><td style="text-align:left;white-space:normal">Releases at 6 s and 18 s</td></tr>
 <tr><td></td><td><code>--commitment-lead-ms 500</code></td><td style="text-align:left;white-space:normal">The byte count starts this long before the release; nothing is sent ahead of it</td></tr>
-<tr><td></td><td><code>--idontwant-bytes 1000</code></td><td style="text-align:left;white-space:normal">IDONTWANT threshold for the GossipSub strategies</td></tr>
+<tr><td></td><td><code>--idontwant-bytes 1000</code></td><td style="text-align:left;white-space:normal">IDONTWANT threshold for the whole proof on GossipSub</td></tr>
 <tr><td></td><td><code>--gossip-mesh 3 4 6</code></td><td style="text-align:left;white-space:normal">Mesh low, target and high, applied after the peer graph is built; default 4 8 12</td></tr>
 <tr><td></td><td><code>--seeds 42 43 --seconds 40</code></td><td style="text-align:left;white-space:normal">Seeds and run length</td></tr>
 </table></div>
 <p>The numbers are in <a href="proof-propagation-data.json"><code>proof-propagation-data.json</code></a>,
 next to this page; it also has the time until 95% of hosts hold every proof. They were taken from the host
-logs after the runs. A 16-host smoke run of all four strategies delivered every proof and gave identical
+logs after the runs. A 16-host smoke run of every strategy delivered every proof and gave identical
 times with the byte count starting 500 ms and 0 ms before the release. Shadow 3.3.0, 24 Shadow workers on 24 logical
 CPUs, one run at a time, while another user's simulation held the other half of the server.</p>
 <p>Section 4 runs on branch <code>feature/staggered-proofs</code> with binary <code>86f081181fdae41c…</code>, which adds
@@ -608,7 +574,7 @@ function countries(id, rows) {
 const two = v => v.toFixed(2);
 
 // All numbers: proof-propagation-data.json. Charts are means of seeds 42 and 43 on 3,713 hosts.
-hbar('c-head', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 3.15, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 3.2, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 12.49, "color": "#0072B2"}, {"label": "WOOF", "value": 2.87, "color": "#009E73"}, {"label": "announce and pull", "value": 2.05, "color": "#E69F00"}], { fmt: two, max: 13.2, labelW: 300 });
+hbar('c-head', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 3.15, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 3.2, "color": "#8a8f98"}, {"label": "WOOF", "value": 2.87, "color": "#009E73"}, {"label": "announce and pull", "value": 2.05, "color": "#E69F00"}], { fmt: two, max: 3.5, labelW: 300 });
 
 const copies = ['1', '2', '4'];
 lines('c-p95', copies, [{"name": "whole", "color": "#8a8f98", "values": [1.82, 2.29, 3.15]}, {"name": "A&amp;P", "color": "#E69F00", "values": [2.94, 2.33, 2.05]}, {"name": "WOOF", "color": "#009E73", "values": [1.43, 1.85, 2.87]}], { ymin: 1, ymax: 4, ystep: 0.5, xlabel: 'proofs per committee' });
@@ -620,7 +586,7 @@ lines('c-st-ap', ['1', '2', '3', '4'], st.announce_pull, stopt);
 lines('c-st-gs', ['1', '2', '3', '4'], st.gossipsub, stopt);
 lines('c-st-wg', ['1', '2', '3', '4'], st.waggle, stopt);
 
-hbar('c-ratio', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 6.69, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 5.53, "color": "#8a8f98"}, {"label": "pieces on GossipSub, mesh 3 / 4 / 6", "value": 8.79, "color": "#0072B2"}, {"label": "WOOF", "value": 1.85, "color": "#009E73"}, {"label": "announce and pull", "value": 1.02, "color": "#E69F00"}], { fmt: two, max: 9.2, labelW: 300 });
+hbar('c-ratio', [{"label": "whole proof on GossipSub, mesh 4 / 8 / 12", "value": 6.69, "color": "#8a8f98"}, {"label": "whole proof on GossipSub, mesh 3 / 4 / 6", "value": 5.53, "color": "#8a8f98"}, {"label": "WOOF", "value": 1.85, "color": "#009E73"}, {"label": "announce and pull", "value": 1.02, "color": "#E69F00"}], { fmt: two, max: 7.2, labelW: 300 });
 
 vstack('c-vph', [{"bin": "0", "super": 35, "regular": 2130}, {"bin": "1", "super": 74, "regular": 693}, {"bin": "2–3", "super": 146, "regular": 211}, {"bin": "4–7", "super": 114, "regular": 8}, {"bin": "8–15", "super": 72, "regular": 0}, {"bin": "16–31", "super": 68, "regular": 0}, {"bin": "32–63", "super": 54, "regular": 0}, {"bin": "64–127", "super": 47, "regular": 0}, {"bin": "128–255", "super": 31, "regular": 0}, {"bin": "256–511", "super": 18, "regular": 0}, {"bin": "512–1023", "super": 12, "regular": 0}]);
 countries('c-ctry', [{"name": "United States", "super": 259, "regular": 1089, "validators": 9327}, {"name": "Germany", "super": 91, "regular": 496, "validators": 4040}, {"name": "Finland", "super": 44, "regular": 212, "validators": 2588}, {"name": "France", "super": 41, "regular": 208, "validators": 3222}, {"name": "Canada", "super": 34, "regular": 167, "validators": 1940}, {"name": "Singapore", "super": 31, "regular": 144, "validators": 607}, {"name": "United Kingdom", "super": 43, "regular": 123, "validators": 3179}, {"name": "Netherlands", "super": 28, "regular": 117, "validators": 1320}, {"name": "Japan", "super": 36, "regular": 91, "validators": 2579}, {"name": "South Korea", "super": 12, "regular": 68, "validators": 892}, {"name": "Hong Kong", "super": 6, "regular": 67, "validators": 212}, {"name": "Austria", "super": 13, "regular": 55, "validators": 616}, {"name": "Switzerland", "super": 10, "regular": 56, "validators": 1008}, {"name": "China", "super": 9, "regular": 56, "validators": 207}, {"name": "Australia", "super": 9, "regular": 54, "validators": 967}, {"name": "Ireland", "super": 5, "regular": 39, "validators": 64}]);
