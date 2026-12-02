@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broadcasting staggered committee proofs: WOOF and announce and pull</title>
+
+<style>
+:root {
+  --ink: #1f2933; --muted: #5f6b7a; --line: #e3e7ec; --soft: #f6f8fa;
+  --blue: #0072B2; --sky: #56B4E9; --green: #009E73; --orange: #E69F00;
+  --red: #D55E00; --purple: #8e5ea2; --grey: #8a8f98;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: var(--ink);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+main { max-width: 940px; margin: 0 auto; padding: 44px 24px 90px; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+h2 { font-size: 24px; margin: 56px 0 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 30px 0 8px; }
+p { margin: 10px 0; }
+.sub { color: var(--muted); margin: 0 0 26px; }
+a { color: var(--blue); }
+code { font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--soft);
+  padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px;
+  overflow-x: auto; }
+pre code { background: none; padding: 0; }
+ul { padding-left: 22px; }
+li { margin: 5px 0; }
+.summary { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px; }
+.summary p:first-child { margin-top: 0; }
+.summary p:last-child { margin-bottom: 0; }
+.finding { border-left: 4px solid var(--green); background: #f1faf6; padding: 10px 16px; margin: 16px 0;
+  border-radius: 0 8px 8px 0; }
+.finding.neg { border-left-color: var(--red); background: #fdf3ee; }
+.finding.note { border-left-color: var(--orange); background: #fdf8ea; }
+figure { margin: 22px 0; padding: 16px 16px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+figure svg { display: block; width: 100%; height: auto; }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 10px; }
+.chart-title { font-weight: 600; font-size: 15px; margin: 0 0 6px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; border-bottom: 2px solid var(--line); }
+th:first-child, td:first-child { text-align: left; white-space: normal; }
+tr.best td { background: #f1faf6; font-weight: 600; }
+tr.base td { color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; color: var(--muted); margin: 6px 0 0; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+svg text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+svg .lbl { font-size: 13px; fill: var(--ink); }
+svg .val { font-size: 13px; fill: var(--ink); font-weight: 600; }
+svg .tick { font-size: 12px; fill: var(--muted); }
+svg .axis { font-size: 12.5px; fill: var(--muted); }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .d-title { font-size: 14px; font-weight: 650; fill: var(--ink); }
+svg .d-text { font-size: 12.5px; fill: var(--ink); }
+svg .d-muted { font-size: 12px; fill: var(--muted); }
+svg .d-out { font-size: 13px; font-weight: 650; fill: var(--ink); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.small { font-size: 14px; color: var(--muted); }
+@media (max-width: 720px) { .two { grid-template-columns: 1fr; } h1 { font-size: 28px; } }
+tr.grp td { text-align: left; font-weight: 600; background: var(--soft); white-space: normal; }
+tr.neg td { color: #a5401b; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 14px 0 18px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.stat .k { color: var(--muted); font-size: 13.5px; }
+.stat .v { font-size: 25px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.3; }
+.stat .d { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.cfg { display: grid; grid-template-columns: minmax(0, 460px); gap: 14px; margin: 0 0 10px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 6px; }
+.card h4 { margin: 0 0 6px; font-size: 15.5px; }
+.card .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.card .row:first-of-type { border-top: 0; }
+.card .row span { color: var(--muted); white-space: nowrap; }
+.card .row b { text-align: right; font-weight: 600; }
+.card .row small { display: block; color: var(--muted); font-weight: 400; font-size: 12.5px; line-height: 1.35; margin-top: 2px; }
+tr.gap td { height: 22px; padding: 0; border-bottom: 0; }
+i.sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 8px; vertical-align: -1px; }
+@media (max-width: 860px) { .stats { grid-template-columns: repeat(3, 1fr); } .cfg { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+<style>
+table.app { min-width: 760px; }
+table.app th, table.app td { text-align: left; white-space: normal; vertical-align: top; }
+table.app td:first-child { min-width: 180px; }
+table.app td:nth-child(2) code { word-break: break-word; }
+table.app td:nth-child(3), table.app td:nth-child(4) { white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Broadcasting staggered committee proofs</h1>
+<p class="sub">leansim experiments at commit <code>de765e5</code> · updated 2 December 2026 · Shadow simulations of 16 committees on 3,713 hosts</p>
+
+<div class="summary">
+<p><b>Summary.</b> When a committee's four aggregators broadcast 0.6 s apart, as the pq consensus specs have them do,
+how should their proofs travel? We compared <a href="proof-propagation-report.html#strategies">WOOF</a>, segmented
+announce and pull with and without ordered requests, and announce and pull of the whole proof on Waggle.
+<b>Segmented announce and pull, where only the producer pushes and every other host pulls pieces, led at every number of
+proofs in one of its two forms:</b> with ordered requests it got the first proof of every committee to 95% of hosts in
+1.34 s, without them all four in 3.25 s and the last host in 3.73 s. It sent 15.5 to 15.7 MB per
+host, about a third less than WOOF and a fifth more than announce and pull. One seed.</p>
+</div>
+
+<h2 id="setup">1. What we simulate and what we measure</h2>
+
+<p><b>Schedule.</b> As in the pq branch of the consensus specs, each of the 16 committees has four aggregators, and the one
+at position <i>p</i> broadcasts its proof 7.2 + 0.6 <i>p</i> s into the slot. Every proof is 200,000 bytes, so 64 proofs and
+12.8 MB for one copy of every proof at every host. Our proofs carry no attesters, so every aggregator broadcasts: none of
+them skips a proof that another aggregate already covers.</p>
+
+<p><b>Network.</b> The 3,713 hosts, links, latencies and connections of the
+<a href="proof-propagation-report.html#setup">proof propagation report</a>: 671 supernodes at 1,000 Mbps and 3,042
+regular nodes at 50 Mbps up and 100 Mbps down, in 16 countries.</p>
+
+<p><b>Metric.</b> For <i>k</i> from 1 to 4, the time from position 0's broadcast until 95% of hosts hold <i>k</i>
+different proofs of every committee, a host's own proof counted. The last host is when the last of the 3,713 hosts held all
+four. MB sent per host counts bytes written to QUIC streams, averaged over hosts: proof data with duplicates, signatures,
+framing and control messages, but not UDP/IP or QUIC packet overhead.</p>
+
+<p><b>Runs.</b> One run per row, seed 42. All rows used the same hosts, links, connections and producers: their topology,
+network and producer roster are identical. Every row delivered every proof to every host.</p>
+
+<h2 id="strategies">2. What we compared</h2>
+
+<ul>
+<li><b>WOOF</b> (<a href="proof-propagation-report.html#strategies">details</a>). The producer cuts its proof into 64
+pieces, signs the Merkle root once and pushes every piece to two peers. A relay pushes each new piece on to two peers
+during the 250 ms after its first piece of that proof. Hosts advertise the pieces they hold every 50 ms and, from 100 ms
+after they first hear of a proof, request the pieces they lack, rarest first.</li>
+<li><b>Segmented announce and pull.</b> WOOF's pieces, signature and messages with two settings changed: relays never push
+(push window 0 ms), and a host requests pieces on its next 25 ms tick after a peer advertises them (request delay 0 ms
+instead of 100 ms).
+Only the producer pushes; every other host gets every piece by advertising what it holds and pulling what it lacks.</li>
+<li><b>Segmented announce and pull, ordered requests.</b> The same, but in each committee a host requests pieces only of
+the proof it heard of first, until that proof is complete.</li>
+<li><b>Announce and pull on Waggle</b> (<a href="proof-propagation-report.html#waggle-pull">details</a>). A host that holds
+a whole proof announces it to every peer; a host that lacks it fetches the whole proof from the first announcer, on one
+Waggle topic.</li>
+</ul>
+
+<p>The segmented rows came out of ordering WOOF: requesting only the first-heard proof of each committee took WOOF's first
+proof from 2.88 to 1.95 s, and ordering relay pushes the same way to 1.54 s, but all four went
+from 3.77 to 3.79 and 4.08 s and the last host from 4.07 to 5.63 and
+5.55 s.</p>
+
+<h2 id="results">3. Results</h2>
+
+<div class="two">
+<figure>
+<p class="chart-title">95% of hosts hold k proofs of every committee</p>
+<div id="c-k"></div>
+<div class="legend"><span><i style="background:#009E73"></i>WOOF</span><span><i style="background:#0072B2"></i>segmented</span><span><i style="background:#8e5ea2"></i>segmented, ordered requests</span><span><i style="background:#56B4E9"></i>announce and pull on Waggle</span></div>
+<figcaption>Seconds from position 0's broadcast, seed 42.</figcaption>
+</figure>
+<figure>
+<p class="chart-title">MB sent per host</p>
+<div id="c-mb"></div>
+<figcaption>One copy of every proof at every host is 12.8 MB.</figcaption>
+</figure>
+</div>
+
+<div class="scroll">
+<table>
+<tr><th>95th-percentile host (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>Last host, 4 proofs</th><th>MB sent per host</th></tr>
+<tr><td><i class="sw" style="background:#009E73"></i>WOOF</td><td>2.88</td><td>3.22</td><td>3.41</td><td>3.77</td><td>4.07</td><td>22.9</td></tr>
+<tr><td><i class="sw" style="background:#0072B2"></i>Segmented announce and pull</td><td>1.47</td><td>2.28</td><td>2.86</td><td>3.25</td><td>3.73</td><td>15.5</td></tr>
+<tr><td><i class="sw" style="background:#8e5ea2"></i>Segmented announce and pull, ordered requests</td><td>1.34</td><td>2.15</td><td>3.49</td><td>4.03</td><td>5.60</td><td>15.7</td></tr>
+<tr><td><i class="sw" style="background:#56B4E9"></i>Announce and pull on Waggle</td><td>1.93</td><td>2.59</td><td>3.15</td><td>3.95</td><td>5.28</td><td>12.8</td></tr>
+</table>
+</div>
+<p class="small">Seed 42. Seconds from position 0's broadcast; positions 1 to 3 broadcast 0.6, 1.2 and 1.8 s later.</p>
+
+<p><b>Without ordered requests, segmented announce and pull was ahead of WOOF and of announce and pull on Waggle at every
+<i>k</i></b>: by 1.41 / 0.94 / 0.55 / 0.52 s against WOOF and 0.46 / 0.31 / 0.29 / 0.70 s against announce and pull. Its last host held all
+four proofs at 3.73 s, against 4.07 s for WOOF and 5.28 s for announce and pull.</p>
+
+<p><b>Ordering requests traded the later proofs for the first ones.</b> It made the first two proofs 0.13 and
+0.13 s faster and the last two 0.63 and 0.78 s slower, and the last host went from
+3.73 to 5.60 s: a host that is slow on one proof holds back its committee's later proofs.</p>
+
+<p><b>Fewer bytes than WOOF.</b> With relays not pushing, the producers' 8,192 pushes were the only pieces nobody
+asked for. Every other piece went to a host that requested it, and hosts sent 1.01 piece messages per piece held,
+against 1.44 for WOOF, whose relays push pieces on as well as answer requests.</p>
+
+<div class="finding note"><p><b>Two settings changed together.</b> Segmented announce and pull differs from WOOF both in
+relays not pushing and in requesting without the 100 ms delay. We did not run the two separately, so we cannot say which
+made the difference.</p></div>
+
+<div class="finding note"><p><b>Bytes are not matched.</b> WOOF and the segmented rows send the producer's 2,400-byte
+signature over the Merkle root with a host's first pieces of a proof: 5.4% of the segmented row's bytes and
+9.2% of WOOF's. Announce and pull on Waggle sends no signature; a fetched proof is only length-checked.</p></div>
+
+<h2 id="conclusion">4. Conclusion</h2>
+
+<p>With staggered aggregators, segmented announce and pull was the fastest of the four in this run. Without ordered
+requests it had the best time for three and four proofs and the shortest tail, 3.25 s for all four at the 95th
+percentile; with ordered requests it had the best time for one and two proofs, 1.34 s for the first. It sent
+about a third fewer bytes than WOOF and a fifth more than announce and pull, which carries no signature.</p>
+
+<p><b>Not tried:</b> relays not pushing and the request delay as separate changes, a second seed, all four aggregators
+broadcasting together, and a softer ordering rule, such as starting the next proof once the first is mostly complete.</p>
+
+<h2 id="appendix">Appendix: settings and data</h2>
+
+<p>All rows ran <code>scripts/subnet-proof-campaign.py</code> with <code>--network-config mixed-network.toml</code>
+(the 32k-mix network with <code>nodes_3713_mix.csv</code>), <code>--subnets 16 --copies 4 --seeds 42 --proof-bytes 200000
+--chunks 64 --commitment-lead-ms 500 --seconds 40 --rounds 2 --slot-ms 12000 --release-ms 10200 --aggregator-delay-ms 600
+--stagger-ms 0 --idontwant-bytes 1000</code>, plus:</p>
+
+<div class="scroll">
+<table class="app">
+<tr><th>Row</th><th>Extra flags</th><th>Commit</th><th>Binary (sha256)</th></tr>
+<tr><td>WOOF</td><td><code>--modes waggle</code></td><td><code>0c77be3</code></td><td><code>76ca11a0189c442a…</code></td></tr>
+<tr><td>Segmented announce and pull</td><td><code>--modes waggle --waggle-ordered-pushes --waggle-push-window-ms 0 --waggle-request-delay-ms 0</code></td><td><code>de765e5</code></td><td><code>160d78dd55459657…</code></td></tr>
+<tr><td>Segmented announce and pull, ordered requests</td><td><code>--modes waggle --waggle-oldest-first --waggle-ordered-pushes --waggle-push-window-ms 0 --waggle-request-delay-ms 0</code></td><td><code>de765e5</code></td><td><code>160d78dd55459657…</code></td></tr>
+<tr><td>Announce and pull on Waggle</td><td><code>--modes announce_pull_waggle</code></td><td><code>c513d26</code></td><td><code>d9655fa594393f51…</code></td></tr>
+<tr><td>WOOF, requests ordered (section 2 only)</td><td><code>--modes waggle --waggle-oldest-first</code></td><td><code>0c77be3</code></td><td><code>76ca11a0189c442a…</code></td></tr>
+<tr><td>WOOF, requests and pushes ordered (section 2 only)</td><td><code>--modes waggle --waggle-oldest-first --waggle-ordered-pushes</code></td><td><code>486315f</code></td><td><code>135a5728df439489…</code></td></tr>
+</table>
+</div>
+
+<p>The request-delay setting (<code>--waggle-request-delay-ms</code>, default 100) is commit <code>de765e5</code>;
+with every setting at its default that binary reproduced the previous one byte for byte in a 16-host run, and in a
+16-host run with the 0 ms push window relays pushed nothing and every proof reached every host. With a 0 ms push window,
+<code>--waggle-ordered-pushes</code> has no effect: relays never push. Every number on this page is computed by <code>build/build_staggered.py</code> from
+<code>build/staggered-rows.json</code>, taken from each run's <code>comparison.json</code>; the result rows are also in
+<code>staggered-proofs-data.json</code>, next to this page.</p>
+
+</main>
+<script>
+function hbar(id, rows, opt) {
+  opt = opt || {};
+  const W = opt.width || 880, labelW = opt.labelW || 330, valW = 76, rowH = 30, pad = 4;
+  const max = opt.max || Math.max(...rows.map(r => r.value)) * 1.02;
+  const H = pad * 2 + rows.length * rowH;
+  const fmt = opt.fmt || (v => String(v));
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  rows.forEach((r, i) => {
+    const y = pad + i * rowH;
+    const w = Math.max(2, (W - labelW - valW) * r.value / max);
+    s += `<text x="${labelW - 10}" y="${y + 20}" text-anchor="end" class="lbl">${r.label}</text>`;
+    s += `<rect x="${labelW}" y="${y + 6}" width="${w.toFixed(1)}" height="${rowH - 12}" rx="3" fill="${r.color}"/>`;
+    s += `<text x="${(labelW + w + 8).toFixed(1)}" y="${y + 20}" class="val">${fmt(r.value)}</text>`;
+  });
+  document.getElementById(id).innerHTML = s + '</svg>';
+}
+
+function lines(id, xs, series, opt) {
+  const W = 440, H = 290, m = { l: 52, r: 78, t: 14, b: 50 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const X = i => m.l + pw * i / (xs.length - 1);
+  const Y = v => m.t + ph * (1 - (v - opt.ymin) / (opt.ymax - opt.ymin));
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  for (let t = opt.ymin; t <= opt.ymax + 1e-9; t += opt.ystep) {
+    s += `<line x1="${m.l}" x2="${m.l + pw}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" class="grid"/>`;
+    s += `<text x="${m.l - 8}" y="${(Y(t) + 4).toFixed(1)}" text-anchor="end" class="tick">${opt.yfmt ? opt.yfmt(t) : t}</text>`;
+  }
+  xs.forEach((x, i) => { s += `<text x="${X(i).toFixed(1)}" y="${H - m.b + 18}" text-anchor="middle" class="tick">${x}</text>`; });
+  s += `<text x="${m.l + pw / 2}" y="${H - 8}" text-anchor="middle" class="axis">${opt.xlabel}</text>`;
+  series.forEach(se => {
+    const pts = se.values.map((v, i) => v == null ? null : [X(i), Y(v)]).filter(Boolean);
+    s += `<polyline fill="none" stroke="${se.color}" stroke-width="2.5"${se.dash ? ' stroke-dasharray="6 4"' : ''} points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`;
+    pts.forEach(p => { s += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.5" fill="${se.color}"/>`; });
+    const last = pts[pts.length - 1];
+    s += `<text x="${(last[0] + 9).toFixed(1)}" y="${(last[1] + 4).toFixed(1)}" class="lbl" style="fill:${se.color};font-weight:600">${se.name}</text>`;
+  });
+  document.getElementById(id).innerHTML = s + '</svg>';
+}
+
+const two = v => v.toFixed(2);
+
+// All numbers: staggered-proofs-data.json. Seed 42, 3,713 hosts.
+lines('c-k', ['1', '2', '3', '4'], [{"name": "", "color": "#009E73", "values": [2.88, 3.22, 3.41, 3.77]}, {"name": "", "color": "#0072B2", "values": [1.47, 2.28, 2.86, 3.25]}, {"name": "", "color": "#8e5ea2", "values": [1.34, 2.15, 3.49, 4.03]}, {"name": "", "color": "#56B4E9", "values": [1.93, 2.59, 3.15, 3.95]}], { ymin: 1, ymax: 4.5, ystep: 0.5, xlabel: 'proofs per committee held' });
+hbar('c-mb', [{"label": "WOOF", "value": 22.9, "color": "#009E73"}, {"label": "segmented", "value": 15.5, "color": "#0072B2"}, {"label": "segmented, ordered requests", "value": 15.7, "color": "#8e5ea2"}, {"label": "announce and pull", "value": 12.8, "color": "#56B4E9"}], { fmt: v => v.toFixed(1), max: 26, width: 440, labelW: 190 });
+</script>
+</body>
+</html>

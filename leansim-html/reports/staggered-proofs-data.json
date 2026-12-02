@@ -1,0 +1,444 @@
+{
+ "description": "Staggered committee proofs (pq spec, 0.6 s apart): seed 42, 3,713 hosts, second release. held_k[k].p95_ms = ms from position 0's broadcast until 95% of hosts hold k proofs of every committee; held_k['4'].last_ms = last host; mean_sent_bytes = QUIC stream bytes per host.",
+ "rows": [
+  {
+   "key": "woof",
+   "label": "WOOF",
+   "flags": "--modes waggle",
+   "commit": "0c77be3c9abf0cefe1baad822ee8e6d197149cd6",
+   "binary": "76ca11a0189c442a1961ba21e9be1661d1b6f80c5c48dbcef71079106b6da6f5",
+   "topology": "1c262564e0418d0bac08050868cd9b0c17c29ba3645e6fb9ac733e83be65ddba",
+   "roster": "36d0081025c76c60e8c215de4c656c2dbac6e19e9d7395ca31b19c225c7b7ac8",
+   "settings": {
+    "mode": "waggle",
+    "release_ms": 10200,
+    "stagger_ms": 0,
+    "commitment_lead_ms": 500,
+    "chunks": 64,
+    "rounds": 2,
+    "slot_ms": 12000,
+    "aggregator_delay_ms": 600
+   },
+   "nodes": 3713,
+   "proofs": 64,
+   "proof_bytes": 200000,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 1730,
+     "p95_ms": 2876,
+     "p95_from_kth_release_ms": 2876,
+     "last_ms": 3440
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 600,
+     "p50_ms": 2769,
+     "p95_ms": 3222,
+     "p95_from_kth_release_ms": 2622,
+     "last_ms": 3771
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 1200,
+     "p50_ms": 3068,
+     "p95_ms": 3410,
+     "p95_from_kth_release_ms": 2210,
+     "last_ms": 3927
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 1800,
+     "p50_ms": 3538,
+     "p95_ms": 3774,
+     "p95_from_kth_release_ms": 1974,
+     "last_ms": 4066
+    }
+   },
+   "mean_sent_bytes": 22895589.299488284,
+   "chunks_signed": 3249262,
+   "chunks_unsigned": 18667375,
+   "woof_push": {
+    "pushes": 7938310,
+    "replies": 13978327,
+    "requests": 14007086,
+    "pushed_to_relay": [
+     11239293,
+     0,
+     3965059
+    ]
+   }
+  },
+  {
+   "key": "segmented",
+   "label": "Segmented announce and pull",
+   "flags": "--modes waggle --waggle-ordered-pushes --waggle-push-window-ms 0 --waggle-request-delay-ms 0",
+   "commit": "de765e5bbda57e5763f13adbe70bf5809dfa6f8a",
+   "binary": "160d78dd554596575942f25c9b9ef02be2638fff087f7e4384212d4843db56fd",
+   "topology": "1c262564e0418d0bac08050868cd9b0c17c29ba3645e6fb9ac733e83be65ddba",
+   "roster": "36d0081025c76c60e8c215de4c656c2dbac6e19e9d7395ca31b19c225c7b7ac8",
+   "settings": {
+    "mode": "waggle",
+    "release_ms": 10200,
+    "stagger_ms": 0,
+    "commitment_lead_ms": 500,
+    "chunks": 64,
+    "rounds": 2,
+    "slot_ms": 12000,
+    "aggregator_delay_ms": 600,
+    "waggle_push_window_ms": 0,
+    "waggle_ordered_pushes": true,
+    "waggle_request_delay_ms": 0
+   },
+   "nodes": 3713,
+   "proofs": 64,
+   "proof_bytes": 200000,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 1103,
+     "p95_ms": 1472,
+     "p95_from_kth_release_ms": 1472,
+     "last_ms": 2827
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 600,
+     "p50_ms": 1869,
+     "p95_ms": 2275,
+     "p95_from_kth_release_ms": 1675,
+     "last_ms": 2975
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 1200,
+     "p50_ms": 2441,
+     "p95_ms": 2858,
+     "p95_from_kth_release_ms": 1658,
+     "last_ms": 3232
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 1800,
+     "p50_ms": 3010,
+     "p95_ms": 3253,
+     "p95_from_kth_release_ms": 1453,
+     "last_ms": 3733
+    }
+   },
+   "mean_sent_bytes": 15457845.207379477,
+   "chunks_signed": 1291738,
+   "chunks_unsigned": 14015839,
+   "woof_push": {
+    "pushes": 8192,
+    "replies": 15299385,
+    "requests": 15300643,
+    "pushed_to_relay": [
+     15204352,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "key": "segmented_ordered",
+   "label": "Segmented announce and pull, ordered requests",
+   "flags": "--modes waggle --waggle-oldest-first --waggle-ordered-pushes --waggle-push-window-ms 0 --waggle-request-delay-ms 0",
+   "commit": "de765e5bbda57e5763f13adbe70bf5809dfa6f8a",
+   "binary": "160d78dd554596575942f25c9b9ef02be2638fff087f7e4384212d4843db56fd",
+   "topology": "1c262564e0418d0bac08050868cd9b0c17c29ba3645e6fb9ac733e83be65ddba",
+   "roster": "36d0081025c76c60e8c215de4c656c2dbac6e19e9d7395ca31b19c225c7b7ac8",
+   "settings": {
+    "mode": "waggle",
+    "release_ms": 10200,
+    "stagger_ms": 0,
+    "commitment_lead_ms": 500,
+    "chunks": 64,
+    "rounds": 2,
+    "slot_ms": 12000,
+    "aggregator_delay_ms": 600,
+    "waggle_push_window_ms": 0,
+    "waggle_oldest_first": true,
+    "waggle_ordered_pushes": true,
+    "waggle_request_delay_ms": 0
+   },
+   "nodes": 3713,
+   "proofs": 64,
+   "proof_bytes": 200000,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 1113,
+     "p95_ms": 1344,
+     "p95_from_kth_release_ms": 1344,
+     "last_ms": 1940
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 600,
+     "p50_ms": 1924,
+     "p95_ms": 2152,
+     "p95_from_kth_release_ms": 1552,
+     "last_ms": 3153
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 1200,
+     "p50_ms": 2725,
+     "p95_ms": 3489,
+     "p95_from_kth_release_ms": 2289,
+     "last_ms": 4398
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 1800,
+     "p50_ms": 3501,
+     "p95_ms": 4031,
+     "p95_from_kth_release_ms": 2231,
+     "last_ms": 5598
+    }
+   },
+   "mean_sent_bytes": 15650579.965257205,
+   "chunks_signed": 1667674,
+   "chunks_unsigned": 13608141,
+   "woof_push": {
+    "pushes": 8192,
+    "replies": 15267623,
+    "requests": 15268331,
+    "pushed_to_relay": [
+     15204352,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "key": "ap_waggle",
+   "label": "Announce and pull on Waggle",
+   "flags": "--modes announce_pull_waggle",
+   "commit": "c513d2639763e5707bcefca76be1ab28e269ffd8",
+   "binary": "d9655fa594393f51dfa76b9fd7d6d99821232cb2a3c76c3da3341636e28073f6",
+   "topology": "1c262564e0418d0bac08050868cd9b0c17c29ba3645e6fb9ac733e83be65ddba",
+   "roster": "36d0081025c76c60e8c215de4c656c2dbac6e19e9d7395ca31b19c225c7b7ac8",
+   "settings": {
+    "mode": "announce_pull_waggle",
+    "release_ms": 10200,
+    "stagger_ms": 0,
+    "commitment_lead_ms": 500,
+    "chunks": 64,
+    "rounds": 2,
+    "slot_ms": 12000,
+    "aggregator_delay_ms": 600
+   },
+   "nodes": 3713,
+   "proofs": 64,
+   "proof_bytes": 200000,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 1382,
+     "p95_ms": 1931,
+     "p95_from_kth_release_ms": 1931,
+     "last_ms": 3492
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 600,
+     "p50_ms": 2098,
+     "p95_ms": 2591,
+     "p95_from_kth_release_ms": 1991,
+     "last_ms": 3972
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 1200,
+     "p50_ms": 2662,
+     "p95_ms": 3148,
+     "p95_from_kth_release_ms": 1948,
+     "last_ms": 4345
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 1800,
+     "p50_ms": 3258,
+     "p95_ms": 3953,
+     "p95_from_kth_release_ms": 2153,
+     "last_ms": 5281
+    }
+   },
+   "mean_sent_bytes": 12837809.124697011,
+   "chunks_signed": 0,
+   "chunks_unsigned": 0,
+   "woof_push": null
+  },
+  {
+   "key": "woof_requests_ordered",
+   "label": "WOOF, requests ordered (section 2 only)",
+   "flags": "--modes waggle --waggle-oldest-first",
+   "commit": "0c77be3c9abf0cefe1baad822ee8e6d197149cd6",
+   "binary": "76ca11a0189c442a1961ba21e9be1661d1b6f80c5c48dbcef71079106b6da6f5",
+   "topology": "1c262564e0418d0bac08050868cd9b0c17c29ba3645e6fb9ac733e83be65ddba",
+   "roster": "36d0081025c76c60e8c215de4c656c2dbac6e19e9d7395ca31b19c225c7b7ac8",
+   "settings": {
+    "mode": "waggle",
+    "release_ms": 10200,
+    "stagger_ms": 0,
+    "commitment_lead_ms": 500,
+    "chunks": 64,
+    "rounds": 2,
+    "slot_ms": 12000,
+    "aggregator_delay_ms": 600,
+    "waggle_oldest_first": true
+   },
+   "nodes": 3713,
+   "proofs": 64,
+   "proof_bytes": 200000,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 1267,
+     "p95_ms": 1954,
+     "p95_from_kth_release_ms": 1954,
+     "last_ms": 3215
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 600,
+     "p50_ms": 2156,
+     "p95_ms": 2991,
+     "p95_from_kth_release_ms": 2391,
+     "last_ms": 3763
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 1200,
+     "p50_ms": 2881,
+     "p95_ms": 3389,
+     "p95_from_kth_release_ms": 2189,
+     "last_ms": 4667
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 1800,
+     "p50_ms": 3294,
+     "p95_ms": 3786,
+     "p95_from_kth_release_ms": 1986,
+     "last_ms": 5633
+    }
+   },
+   "mean_sent_bytes": 19694165.60113116,
+   "chunks_signed": 2264651,
+   "chunks_unsigned": 16966705,
+   "woof_push": {
+    "pushes": 6602144,
+    "replies": 12629212,
+    "requests": 12633044,
+    "pushed_to_relay": [
+     11907376,
+     0,
+     3296976
+    ]
+   }
+  },
+  {
+   "key": "woof_both_ordered",
+   "label": "WOOF, requests and pushes ordered (section 2 only)",
+   "flags": "--modes waggle --waggle-oldest-first --waggle-ordered-pushes",
+   "commit": "486315fba6122bc5fba8b02e7462dd742846bd69",
+   "binary": "135a5728df4394895efd69921c3f19438da88cc6f192cb4b2158cc6e4bd7108e",
+   "topology": "1c262564e0418d0bac08050868cd9b0c17c29ba3645e6fb9ac733e83be65ddba",
+   "roster": "36d0081025c76c60e8c215de4c656c2dbac6e19e9d7395ca31b19c225c7b7ac8",
+   "settings": {
+    "mode": "waggle",
+    "release_ms": 10200,
+    "stagger_ms": 0,
+    "commitment_lead_ms": 500,
+    "chunks": 64,
+    "rounds": 2,
+    "slot_ms": 12000,
+    "aggregator_delay_ms": 600,
+    "waggle_oldest_first": true,
+    "waggle_ordered_pushes": true
+   },
+   "nodes": 3713,
+   "proofs": 64,
+   "proof_bytes": 200000,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "release_offset_ms": 0,
+     "p50_ms": 1213,
+     "p95_ms": 1542,
+     "p95_from_kth_release_ms": 1542,
+     "last_ms": 2364
+    },
+    "2": {
+     "hosts": 3713,
+     "release_offset_ms": 600,
+     "p50_ms": 2101,
+     "p95_ms": 2551,
+     "p95_from_kth_release_ms": 1951,
+     "last_ms": 3570
+    },
+    "3": {
+     "hosts": 3713,
+     "release_offset_ms": 1200,
+     "p50_ms": 2933,
+     "p95_ms": 3654,
+     "p95_from_kth_release_ms": 2454,
+     "last_ms": 4552
+    },
+    "4": {
+     "hosts": 3713,
+     "release_offset_ms": 1800,
+     "p50_ms": 3669,
+     "p95_ms": 4076,
+     "p95_from_kth_release_ms": 2276,
+     "last_ms": 5547
+    }
+   },
+   "mean_sent_bytes": 21645495.168058176,
+   "chunks_signed": 2622151,
+   "chunks_unsigned": 18479149,
+   "woof_push": {
+    "pushes": 7684486,
+    "replies": 13416814,
+    "requests": 13423262,
+    "pushed_to_relay": [
+     11366205,
+     0,
+     3838147
+    ]
+   }
+  }
+ ]
+}

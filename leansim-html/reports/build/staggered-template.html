@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broadcasting staggered committee proofs: WOOF and announce and pull</title>
+
+{{style}}
+<style>
+table.app { min-width: 760px; }
+table.app th, table.app td { text-align: left; white-space: normal; vertical-align: top; }
+table.app td:first-child { min-width: 180px; }
+table.app td:nth-child(2) code { word-break: break-word; }
+table.app td:nth-child(3), table.app td:nth-child(4) { white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Broadcasting staggered committee proofs</h1>
+<p class="sub">leansim experiments at commit <code>{{commit_short}}</code> · updated {{updated}} · Shadow simulations of 16 committees on 3,713 hosts</p>
+
+<div class="summary">
+<p><b>Summary.</b> When a committee's four aggregators broadcast 0.6 s apart, as the pq consensus specs have them do,
+how should their proofs travel? We compared <a href="proof-propagation-report.html#strategies">WOOF</a>, segmented
+announce and pull with and without ordered requests, and announce and pull of the whole proof on Waggle.
+<b>Segmented announce and pull, where only the producer pushes and every other host pulls pieces, led at every number of
+proofs in one of its two forms:</b> with ordered requests it got the first proof of every committee to 95% of hosts in
+{{seg_o_k1}} s, without them all four in {{seg_k4}} s and the last host in {{seg_last}} s. It sent {{seg_mb_range}} MB per
+host, {{seg_vs_woof_mb}} less than WOOF and {{seg_vs_ap_mb}} more than announce and pull. One seed.</p>
+</div>
+
+<h2 id="setup">1. What we simulate and what we measure</h2>
+
+<p><b>Schedule.</b> As in the pq branch of the consensus specs, each of the 16 committees has four aggregators, and the one
+at position <i>p</i> broadcasts its proof 7.2 + 0.6 <i>p</i> s into the slot. Every proof is 200,000 bytes, so 64 proofs and
+12.8 MB for one copy of every proof at every host. Our proofs carry no attesters, so every aggregator broadcasts: none of
+them skips a proof that another aggregate already covers.</p>
+
+<p><b>Network.</b> The 3,713 hosts, links, latencies and connections of the
+<a href="proof-propagation-report.html#setup">proof propagation report</a>: 671 supernodes at 1,000 Mbps and 3,042
+regular nodes at 50 Mbps up and 100 Mbps down, in 16 countries.</p>
+
+<p><b>Metric.</b> For <i>k</i> from 1 to 4, the time from position 0's broadcast until 95% of hosts hold <i>k</i>
+different proofs of every committee, a host's own proof counted. The last host is when the last of the 3,713 hosts held all
+four. MB sent per host counts bytes written to QUIC streams, averaged over hosts: proof data with duplicates, signatures,
+framing and control messages, but not UDP/IP or QUIC packet overhead.</p>
+
+<p><b>Runs.</b> One run per row, seed 42. All rows used the same hosts, links, connections and producers: their topology,
+network and producer roster are identical. Every row delivered every proof to every host.</p>
+
+<h2 id="strategies">2. What we compared</h2>
+
+<ul>
+<li><b>WOOF</b> (<a href="proof-propagation-report.html#strategies">details</a>). The producer cuts its proof into 64
+pieces, signs the Merkle root once and pushes every piece to two peers. A relay pushes each new piece on to two peers
+during the 250 ms after its first piece of that proof. Hosts advertise the pieces they hold every 50 ms and, from 100 ms
+after they first hear of a proof, request the pieces they lack, rarest first.</li>
+<li><b>Segmented announce and pull.</b> WOOF's pieces, signature and messages with two settings changed: relays never push
+(push window 0 ms), and a host requests pieces on its next 25 ms tick after a peer advertises them (request delay 0 ms
+instead of 100 ms).
+Only the producer pushes; every other host gets every piece by advertising what it holds and pulling what it lacks.</li>
+<li><b>Segmented announce and pull, ordered requests.</b> The same, but in each committee a host requests pieces only of
+the proof it heard of first, until that proof is complete.</li>
+<li><b>Announce and pull on Waggle</b> (<a href="proof-propagation-report.html#waggle-pull">details</a>). A host that holds
+a whole proof announces it to every peer; a host that lacks it fetches the whole proof from the first announcer, on one
+Waggle topic.</li>
+</ul>
+
+<p>The segmented rows came out of ordering WOOF: requesting only the first-heard proof of each committee took WOOF's first
+proof from {{woof_k1}} to {{woof_ro_k1}} s, and ordering relay pushes the same way to {{woof_bo_k1}} s, but all four went
+from {{woof_k4}} to {{woof_ro_k4}} and {{woof_bo_k4}} s and the last host from {{woof_last}} to {{woof_ro_last}} and
+{{woof_bo_last}} s.</p>
+
+<h2 id="results">3. Results</h2>
+
+<div class="two">
+<figure>
+<p class="chart-title">95% of hosts hold k proofs of every committee</p>
+<div id="c-k"></div>
+<div class="legend"><span><i style="background:#009E73"></i>WOOF</span><span><i style="background:#0072B2"></i>segmented</span><span><i style="background:#8e5ea2"></i>segmented, ordered requests</span><span><i style="background:#56B4E9"></i>announce and pull on Waggle</span></div>
+<figcaption>Seconds from position 0's broadcast, seed 42.</figcaption>
+</figure>
+<figure>
+<p class="chart-title">MB sent per host</p>
+<div id="c-mb"></div>
+<figcaption>One copy of every proof at every host is 12.8 MB.</figcaption>
+</figure>
+</div>
+
+<div class="scroll">
+<table>
+<tr><th>95th-percentile host (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>Last host, 4 proofs</th><th>MB sent per host</th></tr>
+{{table_rows}}
+</table>
+</div>
+<p class="small">Seed 42. Seconds from position 0's broadcast; positions 1 to 3 broadcast 0.6, 1.2 and 1.8 s later.</p>
+
+<p><b>Without ordered requests, segmented announce and pull was ahead of WOOF and of announce and pull on Waggle at every
+<i>k</i></b>: by {{seg_vs_woof_k}} s against WOOF and {{seg_vs_ap_k}} s against announce and pull. Its last host held all
+four proofs at {{seg_last}} s, against {{woof_last}} s for WOOF and {{ap_last}} s for announce and pull.</p>
+
+<p><b>Ordering requests traded the later proofs for the first ones.</b> It made the first two proofs {{ord_gain_k1}} and
+{{ord_gain_k2}} s faster and the last two {{ord_cost_k3}} and {{ord_cost_k4}} s slower, and the last host went from
+{{seg_last}} to {{seg_o_last}} s: a host that is slow on one proof holds back its committee's later proofs.</p>
+
+<p><b>Fewer bytes than WOOF.</b> With relays not pushing, the producers' {{seg_pushes}} pushes were the only pieces nobody
+asked for. Every other piece went to a host that requested it, and hosts sent {{seg_msgs}} piece messages per piece held,
+against {{woof_msgs}} for WOOF, whose relays push pieces on as well as answer requests.</p>
+
+<div class="finding note"><p><b>Two settings changed together.</b> Segmented announce and pull differs from WOOF both in
+relays not pushing and in requesting without the 100 ms delay. We did not run the two separately, so we cannot say which
+made the difference.</p></div>
+
+<div class="finding note"><p><b>Bytes are not matched.</b> WOOF and the segmented rows send the producer's 2,400-byte
+signature over the Merkle root with a host's first pieces of a proof: {{seg_sig}}% of the segmented row's bytes and
+{{woof_sig}}% of WOOF's. Announce and pull on Waggle sends no signature; a fetched proof is only length-checked.</p></div>
+
+<h2 id="conclusion">4. Conclusion</h2>
+
+<p>With staggered aggregators, segmented announce and pull was the fastest of the four in this run. Without ordered
+requests it had the best time for three and four proofs and the shortest tail, {{seg_k4}} s for all four at the 95th
+percentile; with ordered requests it had the best time for one and two proofs, {{seg_o_k1}} s for the first. It sent
+{{seg_vs_woof_mb}} fewer bytes than WOOF and {{seg_vs_ap_mb}} more than announce and pull, which carries no signature.</p>
+
+<p><b>Not tried:</b> relays not pushing and the request delay as separate changes, a second seed, all four aggregators
+broadcasting together, and a softer ordering rule, such as starting the next proof once the first is mostly complete.</p>
+
+<h2 id="appendix">Appendix: settings and data</h2>
+
+<p>All rows ran <code>scripts/subnet-proof-campaign.py</code> with <code>--network-config mixed-network.toml</code>
+(the 32k-mix network with <code>nodes_3713_mix.csv</code>), <code>--subnets 16 --copies 4 --seeds 42 --proof-bytes 200000
+--chunks 64 --commitment-lead-ms 500 --seconds 40 --rounds 2 --slot-ms 12000 --release-ms 10200 --aggregator-delay-ms 600
+--stagger-ms 0 --idontwant-bytes 1000</code>, plus:</p>
+
+<div class="scroll">
+<table class="app">
+<tr><th>Row</th><th>Extra flags</th><th>Commit</th><th>Binary (sha256)</th></tr>
+{{appendix_rows}}
+</table>
+</div>
+
+<p>The request-delay setting (<code>--waggle-request-delay-ms</code>, default 100) is commit <code>{{commit_short}}</code>;
+with every setting at its default that binary reproduced the previous one byte for byte in a 16-host run, and in a
+16-host run with the 0 ms push window relays pushed nothing and every proof reached every host. With a 0 ms push window,
+<code>--waggle-ordered-pushes</code> has no effect: relays never push. Every number on this page is computed by <code>build/build_staggered.py</code> from
+<code>build/staggered-rows.json</code>, taken from each run's <code>comparison.json</code>; the result rows are also in
+<code>staggered-proofs-data.json</code>, next to this page.</p>
+
+</main>
+<script>
+{{helpers}}
+
+const two = v => v.toFixed(2);
+
+// All numbers: staggered-proofs-data.json. Seed 42, 3,713 hosts.
+lines('c-k', ['1', '2', '3', '4'], {{chart_k}}, { ymin: 1, ymax: 4.5, ystep: 0.5, xlabel: 'proofs per committee held' });
+hbar('c-mb', {{chart_mb}}, { fmt: v => v.toFixed(1), max: 26, width: 440, labelW: 190 });
+</script>
+</body>
+</html>
