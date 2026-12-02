@@ -347,13 +347,13 @@ def summarize_round(path, settings, round_, events, faults=None):
         first[node][subnet] = min(first[node].get(subnet, math.inf), ms)
         if node != producer:
             deliveries.append(ms - release[subnet, producer])
-    ready = {node: max(times.values()) - origin for node, times in first.items()
-             if node in honest and set(times) == subnets}
+    ready_all = {node: max(times.values()) - origin for node, times in first.items() if set(times) == subnets}
+    ready = {node: ms for node, ms in ready_all.items() if node in honest}
     name = "receivers.csv" if round_ == 0 else f"receivers-round{round_}.csv"
     with (path / name).open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["node_id", "ready_ms", "subnets_received", "quic_stream_bytes_sent", "connected_peers"])
-        writer.writerows((node, ready.get(node), len(first[node]), traffic.get(node, {}).get("bytes"),
+        writer.writerows((node, ready_all.get(node), len(first[node]), traffic.get(node, {}).get("bytes"),
                           traffic.get(node, {}).get("peers")) for node in sorted(nodes))
     sent = sum(t["bytes"] for t in traffic.values())
     assert sum(len(n["seed_addrs"]) for n in network["nodes"]) == len(network["edges"])

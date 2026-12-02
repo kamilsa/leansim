@@ -310,6 +310,7 @@ class SubnetProofCampaignTest(unittest.TestCase):
                     rows.append(dict(event="proof_peer_lost", node_id=node, peer=3, ms=27000 + node * 100))
                 (host / "leansim.1.stdout").write_text("\n".join(map(json.dumps, rows)))
             result = CAMPAIGN["summarize"](path)
+            first_round = (path / "receivers.csv").read_text().splitlines()
             receivers = (path / "receivers-round1.csv").read_text().splitlines()
         # Only hosts 0 and 1 are timed: the withholder's 29 s and the crashed host do not count.
         self.assertEqual([r["held_k"][1]["hosts"] for r in result["rounds"]], [2, 2])
@@ -318,6 +319,8 @@ class SubnetProofCampaignTest(unittest.TestCase):
         # Traffic is over every host that reported; the crashed host has no row values in round 1.
         self.assertEqual([r["quic_stream_bytes"] for r in result["rounds"]], [400, 300])
         self.assertEqual(receivers[-1], "3,,0,,")
+        # The per-host file keeps every host's time, so a round before the crash reads as without faults.
+        self.assertEqual(first_round[-2:], ["2,3000,1,100,1", "3,100,1,100,1"])
         self.assertEqual(result["faults"], {
             "withholders": 1, "crashing": 1, "honest_hosts": 2, "crash_ms": 17000, "crash_logged_ms": [17000, 17000],
             "connections_lost": 2, "connection_kept_ms_min": 10000, "connection_kept_ms_p50": 10000,
