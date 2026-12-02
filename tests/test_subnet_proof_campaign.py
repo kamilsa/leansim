@@ -250,6 +250,10 @@ class SubnetProofCampaignTest(unittest.TestCase):
         self.assertLess(set(pick(1)), set(pick(10)))
         self.assertEqual(pick(10), pick(10))
         self.assertNotEqual(pick(10), pick(10, seed=43))
+        # More faulty hosts than hosts that produce no proof is an error, not a smaller draw.
+        self.assertEqual(len(pick(90)), 180)
+        with self.assertRaises(SystemExit):
+            pick(91)
 
     def test_faults_are_one_percent_when_asked_for_and_absent_otherwise(self):
         parse = CAMPAIGN["build_parser"]().parse_args

@@ -137,8 +137,11 @@ def faulty_hosts(nodes, producers, seed, percent):
     and withholders and crashing hosts of one seed are the same hosts.
     """
     hosts = sorted({n["node_id"] for n in nodes} - {p["producer"] for p in producers})
+    count = math.ceil(len(nodes) * percent / 100 - 1e-9)
+    if count > len(hosts):
+        raise SystemExit(f"{percent}% of {len(nodes)} hosts is {count}, but only {len(hosts)} produce no proof")
     random.Random(f"leansim-proof-faults-{seed}").shuffle(hosts)
-    return sorted(hosts[:math.ceil(len(nodes) * percent / 100 - 1e-9)])
+    return sorted(hosts[:count])
 
 
 def crash_ms(args):
