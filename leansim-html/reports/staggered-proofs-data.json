@@ -3,7 +3,7 @@
  "rows": [
   {
    "key": "woof",
-   "label": "WOOF",
+   "label": "WOOF as is",
    "flags": "--modes waggle",
    "commit": "0c77be3c9abf0cefe1baad822ee8e6d197149cd6",
    "binary": "76ca11a0189c442a1961ba21e9be1661d1b6f80c5c48dbcef71079106b6da6f5",
@@ -367,7 +367,7 @@
   },
   {
    "key": "woof_both_ordered",
-   "label": "WOOF, requests and pushes ordered (section 2 only)",
+   "label": "WOOF, requests and pushes ordered",
    "flags": "--modes waggle --waggle-oldest-first --waggle-ordered-pushes",
    "commit": "486315fba6122bc5fba8b02e7462dd742846bd69",
    "binary": "135a5728df4394895efd69921c3f19438da88cc6f192cb4b2158cc6e4bd7108e",

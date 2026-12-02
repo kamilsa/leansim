@@ -16,15 +16,16 @@ rows = {r["key"]: r for r in json.loads((HERE / "staggered-rows.json").read_text
 proof_page = (OUT / "proof-propagation-report.html").read_text()
 
 LABEL = {
-    "woof": "WOOF",
+    "woof": "WOOF as is",
     "segmented": "Segmented announce and pull",
     "segmented_ordered": "Segmented announce and pull, ordered requests",
     "ap_waggle": "Announce and pull on Waggle",
     "woof_requests_ordered": "WOOF, requests ordered (section 2 only)",
-    "woof_both_ordered": "WOOF, requests and pushes ordered (section 2 only)",
+    "woof_both_ordered": "WOOF, requests and pushes ordered",
 }
-COLOR = {"woof": "#009E73", "segmented": "#0072B2", "segmented_ordered": "#8e5ea2", "ap_waggle": "#56B4E9"}
-TABLE = ["woof", "segmented", "segmented_ordered", "ap_waggle"]
+COLOR = {"woof": "#009E73", "woof_both_ordered": "#E69F00", "segmented": "#0072B2", "segmented_ordered": "#8e5ea2",
+         "ap_waggle": "#56B4E9"}
+TABLE = ["woof", "woof_both_ordered", "segmented", "segmented_ordered", "ap_waggle"]
 FLAGS = {
     "woof": "--modes waggle",
     "woof_requests_ordered": "--modes waggle --waggle-oldest-first",
@@ -151,6 +152,18 @@ V["seg_pushes"] = f"{rows['segmented']['woof_push']['pushes']:,}"
 V["seg_msgs"] = f"{msgs_per_piece('segmented'):.2f}"
 V["woof_msgs"] = f"{msgs_per_piece('woof'):.2f}"
 assert msgs_per_piece("segmented") < 1.02 and msgs_per_piece("woof") > 1.4
+V["woof_bo_msgs"] = f"{msgs_per_piece('woof_both_ordered'):.2f}"
+assert msgs_per_piece("woof_both_ordered") > 1.3
+# Both sides with ordered requests: segmented (ordered) against WOOF with ordered requests and pushes.
+d_bo = [s2(p95("woof_both_ordered", k)) - s2(p95("segmented_ordered", k)) for k in range(1, 5)]
+assert all(d > 0 for d in d_bo), d_bo
+V["seg_o_vs_bo_k"] = " / ".join(str(d) for d in d_bo)
+assert last("segmented_ordered") > last("woof_both_ordered")
+V["seg_o_vs_bo_last"] = s2(last("segmented_ordered")) - s2(last("woof_both_ordered"))
+V["woof_bo_mb"] = mb1("woof_both_ordered")
+V["seg_o_mb"] = mb1("segmented_ordered")
+V["n_rows"] = "five"
+assert len(TABLE) == 5
 V["seg_sig"] = f"{100 * sig_share('segmented'):.1f}"
 V["woof_sig"] = f"{100 * sig_share('woof'):.1f}"
 assert rows["ap_waggle"]["chunks_signed"] in (0, None)
@@ -165,11 +178,12 @@ V["table_rows"] = "\n".join(cells)
 V["chart_k"] = json.dumps([{"name": "", "color": COLOR[k], "values": [float(s2(p95(k, i))) for i in range(1, 5)]}
                            for k in TABLE])
 assert all(1 <= p95(k, i) / 1000 <= 4.5 for k in TABLE for i in range(1, 5)), "chart axis is 1 to 4.5 s"
-V["chart_mb"] = json.dumps([{"label": LABEL[k].replace("Segmented announce and pull", "segmented")
-                             .replace("Announce and pull on Waggle", "announce and pull"),
+SHORT = {"woof": "WOOF as is", "woof_both_ordered": "WOOF, ordered", "segmented": "segmented",
+         "segmented_ordered": "segmented, ordered", "ap_waggle": "announce and pull"}
+V["chart_mb"] = json.dumps([{"label": SHORT[k],
                              "value": float(mb1(k)), "color": COLOR[k]} for k in TABLE])
 app = []
-for key in ("woof", "segmented", "segmented_ordered", "ap_waggle", "woof_requests_ordered", "woof_both_ordered"):
+for key in ("woof", "woof_both_ordered", "segmented", "segmented_ordered", "ap_waggle", "woof_requests_ordered"):
     r = rows[key]
     app.append(f"<tr><td>{LABEL[key]}</td><td><code>{FLAGS[key]}</code></td><td><code>{r['commit'][:7]}</code></td>"
                f"<td><code>{r['binary'][:16]}…</code></td></tr>")

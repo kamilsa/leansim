@@ -22,12 +22,13 @@ table.app td:nth-child(3), table.app td:nth-child(4) { white-space: nowrap; }
 
 <div class="summary">
 <p><b>Summary.</b> When a committee's four aggregators broadcast 0.6 s apart, as the pq consensus specs have them do,
-how should their proofs travel? We compared <a href="proof-propagation-report.html#strategies">WOOF</a>, segmented
-announce and pull with and without ordered requests, and announce and pull of the whole proof on Waggle.
+how should their proofs travel? We compared <a href="proof-propagation-report.html#strategies">WOOF</a> as is and with
+ordered requests and pushes, segmented announce and pull with and without ordered requests, and announce and pull of the
+whole proof on Waggle.
 <b>Segmented announce and pull, where only the producer pushes and every other host pulls pieces, led at every number of
 proofs in one of its two forms:</b> with ordered requests it got the first proof of every committee to 95% of hosts in
 {{seg_o_k1}} s, without them all four in {{seg_k4}} s and the last host in {{seg_last}} s. It sent {{seg_mb_range}} MB per
-host, {{seg_vs_woof_mb}} less than WOOF and {{seg_vs_ap_mb}} more than announce and pull. One seed.</p>
+host, {{seg_vs_woof_mb}} less than WOOF as is and {{seg_vs_ap_mb}} more than announce and pull. One seed.</p>
 </div>
 
 <h2 id="setup">1. What we simulate and what we measure</h2>
@@ -52,10 +53,13 @@ network and producer roster are identical. Every row delivered every proof to ev
 <h2 id="strategies">2. What we compared</h2>
 
 <ul>
-<li><b>WOOF</b> (<a href="proof-propagation-report.html#strategies">details</a>). The producer cuts its proof into 64
+<li><b>WOOF as is</b> (<a href="proof-propagation-report.html#strategies">details</a>). The producer cuts its proof into 64
 pieces, signs the Merkle root once and pushes every piece to two peers. A relay pushes each new piece on to two peers
 during the 250 ms after its first piece of that proof. Hosts advertise the pieces they hold every 50 ms and, from 100 ms
 after they first hear of a proof, request the pieces they lack, rarest first.</li>
+<li><b>WOOF, requests and pushes ordered.</b> WOOF, but in each committee a host requests pieces only of the proof it
+heard of first, until that proof is complete, and a relay pushes on only pieces of that proof. The producer still pushes
+its own proof.</li>
 <li><b>Segmented announce and pull.</b> WOOF's pieces, signature and messages with two settings changed: relays never push
 (push window 0 ms), and a host requests pieces on its next 25 ms tick after a peer advertises them (request delay 0 ms
 instead of 100 ms).
@@ -67,10 +71,9 @@ a whole proof announces it to every peer; a host that lacks it fetches the whole
 Waggle topic.</li>
 </ul>
 
-<p>The segmented rows came out of ordering WOOF: requesting only the first-heard proof of each committee took WOOF's first
-proof from {{woof_k1}} to {{woof_ro_k1}} s, and ordering relay pushes the same way to {{woof_bo_k1}} s, but all four went
-from {{woof_k4}} to {{woof_ro_k4}} and {{woof_bo_k4}} s and the last host from {{woof_last}} to {{woof_ro_last}} and
-{{woof_bo_last}} s.</p>
+<p>The segmented rows came out of ordering WOOF: ordering only requests took WOOF's first proof from {{woof_k1}} to
+{{woof_ro_k1}} s, and ordering relay pushes as well to {{woof_bo_k1}} s, but all four went from {{woof_k4}} to
+{{woof_ro_k4}} and {{woof_bo_k4}} s and the last host from {{woof_last}} to {{woof_ro_last}} and {{woof_bo_last}} s.</p>
 
 <h2 id="results">3. Results</h2>
 
@@ -78,7 +81,7 @@ from {{woof_k4}} to {{woof_ro_k4}} and {{woof_bo_k4}} s and the last host from {
 <figure>
 <p class="chart-title">95% of hosts hold k proofs of every committee</p>
 <div id="c-k"></div>
-<div class="legend"><span><i style="background:#009E73"></i>WOOF</span><span><i style="background:#0072B2"></i>segmented</span><span><i style="background:#8e5ea2"></i>segmented, ordered requests</span><span><i style="background:#56B4E9"></i>announce and pull on Waggle</span></div>
+<div class="legend"><span><i style="background:#009E73"></i>WOOF as is</span><span><i style="background:#E69F00"></i>WOOF, requests and pushes ordered</span><span><i style="background:#0072B2"></i>segmented</span><span><i style="background:#8e5ea2"></i>segmented, ordered requests</span><span><i style="background:#56B4E9"></i>announce and pull on Waggle</span></div>
 <figcaption>Seconds from position 0's broadcast, seed 42.</figcaption>
 </figure>
 <figure>
@@ -96,9 +99,13 @@ from {{woof_k4}} to {{woof_ro_k4}} and {{woof_bo_k4}} s and the last host from {
 </div>
 <p class="small">Seed 42. Seconds from position 0's broadcast; positions 1 to 3 broadcast 0.6, 1.2 and 1.8 s later.</p>
 
-<p><b>Without ordered requests, segmented announce and pull was ahead of WOOF and of announce and pull on Waggle at every
-<i>k</i></b>: by {{seg_vs_woof_k}} s against WOOF and {{seg_vs_ap_k}} s against announce and pull. Its last host held all
-four proofs at {{seg_last}} s, against {{woof_last}} s for WOOF and {{ap_last}} s for announce and pull.</p>
+<p><b>Without ordered requests, segmented announce and pull was ahead of WOOF as is and of announce and pull on Waggle at
+every <i>k</i></b>: by {{seg_vs_woof_k}} s against WOOF as is and {{seg_vs_ap_k}} s against announce and pull. Its last host
+held all four proofs at {{seg_last}} s, against {{woof_last}} s for WOOF as is and {{ap_last}} s for announce and pull.</p>
+
+<p><b>With ordered requests on both sides,</b> segmented announce and pull was ahead of WOOF with ordered requests and
+pushes by {{seg_o_vs_bo_k}} s for one to four proofs; its last host was {{seg_o_vs_bo_last}} s later, and it sent
+{{seg_o_mb}} against {{woof_bo_mb}} MB per host.</p>
 
 <p><b>Ordering requests traded the later proofs for the first ones.</b> It made the first two proofs {{ord_gain_k1}} and
 {{ord_gain_k2}} s faster and the last two {{ord_cost_k3}} and {{ord_cost_k4}} s slower, and the last host went from
@@ -106,7 +113,8 @@ four proofs at {{seg_last}} s, against {{woof_last}} s for WOOF and {{ap_last}} 
 
 <p><b>Fewer bytes than WOOF.</b> With relays not pushing, the producers' {{seg_pushes}} pushes were the only pieces nobody
 asked for. Every other piece went to a host that requested it, and hosts sent {{seg_msgs}} piece messages per piece held,
-against {{woof_msgs}} for WOOF, whose relays push pieces on as well as answer requests.</p>
+against {{woof_msgs}} for WOOF as is and {{woof_bo_msgs}} with ordered requests and pushes, whose relays push pieces on as
+well as answer requests.</p>
 
 <div class="finding note"><p><b>Two settings changed together.</b> Segmented announce and pull differs from WOOF both in
 relays not pushing and in requesting without the 100 ms delay. We did not run the two separately, so we cannot say which
@@ -114,14 +122,14 @@ made the difference.</p></div>
 
 <div class="finding note"><p><b>Bytes are not matched.</b> WOOF and the segmented rows send the producer's 2,400-byte
 signature over the Merkle root with a host's first pieces of a proof: {{seg_sig}}% of the segmented row's bytes and
-{{woof_sig}}% of WOOF's. Announce and pull on Waggle sends no signature; a fetched proof is only length-checked.</p></div>
+{{woof_sig}}% of the bytes of WOOF as is. Announce and pull on Waggle sends no signature; a fetched proof is only length-checked.</p></div>
 
 <h2 id="conclusion">4. Conclusion</h2>
 
-<p>With staggered aggregators, segmented announce and pull was the fastest of the four in this run. Without ordered
+<p>With staggered aggregators, segmented announce and pull was the fastest of the {{n_rows}} in this run. Without ordered
 requests it had the best time for three and four proofs and the shortest tail, {{seg_k4}} s for all four at the 95th
 percentile; with ordered requests it had the best time for one and two proofs, {{seg_o_k1}} s for the first. It sent
-{{seg_vs_woof_mb}} fewer bytes than WOOF and {{seg_vs_ap_mb}} more than announce and pull, which carries no signature.</p>
+{{seg_vs_woof_mb}} fewer bytes than WOOF as is and {{seg_vs_ap_mb}} more than announce and pull, which carries no signature.</p>
 
 <p><b>Not tried:</b> relays not pushing and the request delay as separate changes, a second seed, all four aggregators
 broadcasting together, and a softer ordering rule, such as starting the next proof once the first is mostly complete.</p>

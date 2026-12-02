@@ -97,12 +97,13 @@ table.app td:nth-child(3), table.app td:nth-child(4) { white-space: nowrap; }
 
 <div class="summary">
 <p><b>Summary.</b> When a committee's four aggregators broadcast 0.6 s apart, as the pq consensus specs have them do,
-how should their proofs travel? We compared <a href="proof-propagation-report.html#strategies">WOOF</a>, segmented
-announce and pull with and without ordered requests, and announce and pull of the whole proof on Waggle.
+how should their proofs travel? We compared <a href="proof-propagation-report.html#strategies">WOOF</a> as is and with
+ordered requests and pushes, segmented announce and pull with and without ordered requests, and announce and pull of the
+whole proof on Waggle.
 <b>Segmented announce and pull, where only the producer pushes and every other host pulls pieces, led at every number of
 proofs in one of its two forms:</b> with ordered requests it got the first proof of every committee to 95% of hosts in
 1.34 s, without them all four in 3.25 s and the last host in 3.73 s. It sent 15.5 to 15.7 MB per
-host, about a third less than WOOF and a fifth more than announce and pull. One seed.</p>
+host, about a third less than WOOF as is and a fifth more than announce and pull. One seed.</p>
 </div>
 
 <h2 id="setup">1. What we simulate and what we measure</h2>
@@ -127,10 +128,13 @@ network and producer roster are identical. Every row delivered every proof to ev
 <h2 id="strategies">2. What we compared</h2>
 
 <ul>
-<li><b>WOOF</b> (<a href="proof-propagation-report.html#strategies">details</a>). The producer cuts its proof into 64
+<li><b>WOOF as is</b> (<a href="proof-propagation-report.html#strategies">details</a>). The producer cuts its proof into 64
 pieces, signs the Merkle root once and pushes every piece to two peers. A relay pushes each new piece on to two peers
 during the 250 ms after its first piece of that proof. Hosts advertise the pieces they hold every 50 ms and, from 100 ms
 after they first hear of a proof, request the pieces they lack, rarest first.</li>
+<li><b>WOOF, requests and pushes ordered.</b> WOOF, but in each committee a host requests pieces only of the proof it
+heard of first, until that proof is complete, and a relay pushes on only pieces of that proof. The producer still pushes
+its own proof.</li>
 <li><b>Segmented announce and pull.</b> WOOF's pieces, signature and messages with two settings changed: relays never push
 (push window 0 ms), and a host requests pieces on its next 25 ms tick after a peer advertises them (request delay 0 ms
 instead of 100 ms).
@@ -142,10 +146,9 @@ a whole proof announces it to every peer; a host that lacks it fetches the whole
 Waggle topic.</li>
 </ul>
 
-<p>The segmented rows came out of ordering WOOF: requesting only the first-heard proof of each committee took WOOF's first
-proof from 2.88 to 1.95 s, and ordering relay pushes the same way to 1.54 s, but all four went
-from 3.77 to 3.79 and 4.08 s and the last host from 4.07 to 5.63 and
-5.55 s.</p>
+<p>The segmented rows came out of ordering WOOF: ordering only requests took WOOF's first proof from 2.88 to
+1.95 s, and ordering relay pushes as well to 1.54 s, but all four went from 3.77 to
+3.79 and 4.08 s and the last host from 4.07 to 5.63 and 5.55 s.</p>
 
 <h2 id="results">3. Results</h2>
 
@@ -153,7 +156,7 @@ from 3.77 to 3.79 and 4.08 s and the last host from 4.07 to 5.63 and
 <figure>
 <p class="chart-title">95% of hosts hold k proofs of every committee</p>
 <div id="c-k"></div>
-<div class="legend"><span><i style="background:#009E73"></i>WOOF</span><span><i style="background:#0072B2"></i>segmented</span><span><i style="background:#8e5ea2"></i>segmented, ordered requests</span><span><i style="background:#56B4E9"></i>announce and pull on Waggle</span></div>
+<div class="legend"><span><i style="background:#009E73"></i>WOOF as is</span><span><i style="background:#E69F00"></i>WOOF, requests and pushes ordered</span><span><i style="background:#0072B2"></i>segmented</span><span><i style="background:#8e5ea2"></i>segmented, ordered requests</span><span><i style="background:#56B4E9"></i>announce and pull on Waggle</span></div>
 <figcaption>Seconds from position 0's broadcast, seed 42.</figcaption>
 </figure>
 <figure>
@@ -166,7 +169,8 @@ from 3.77 to 3.79 and 4.08 s and the last host from 4.07 to 5.63 and
 <div class="scroll">
 <table>
 <tr><th>95th-percentile host (s)</th><th>1 proof</th><th>2 proofs</th><th>3 proofs</th><th>4 proofs</th><th>Last host, 4 proofs</th><th>MB sent per host</th></tr>
-<tr><td><i class="sw" style="background:#009E73"></i>WOOF</td><td>2.88</td><td>3.22</td><td>3.41</td><td>3.77</td><td>4.07</td><td>22.9</td></tr>
+<tr><td><i class="sw" style="background:#009E73"></i>WOOF as is</td><td>2.88</td><td>3.22</td><td>3.41</td><td>3.77</td><td>4.07</td><td>22.9</td></tr>
+<tr><td><i class="sw" style="background:#E69F00"></i>WOOF, requests and pushes ordered</td><td>1.54</td><td>2.55</td><td>3.65</td><td>4.08</td><td>5.55</td><td>21.6</td></tr>
 <tr><td><i class="sw" style="background:#0072B2"></i>Segmented announce and pull</td><td>1.47</td><td>2.28</td><td>2.86</td><td>3.25</td><td>3.73</td><td>15.5</td></tr>
 <tr><td><i class="sw" style="background:#8e5ea2"></i>Segmented announce and pull, ordered requests</td><td>1.34</td><td>2.15</td><td>3.49</td><td>4.03</td><td>5.60</td><td>15.7</td></tr>
 <tr><td><i class="sw" style="background:#56B4E9"></i>Announce and pull on Waggle</td><td>1.93</td><td>2.59</td><td>3.15</td><td>3.95</td><td>5.28</td><td>12.8</td></tr>
@@ -174,9 +178,13 @@ from 3.77 to 3.79 and 4.08 s and the last host from 4.07 to 5.63 and
 </div>
 <p class="small">Seed 42. Seconds from position 0's broadcast; positions 1 to 3 broadcast 0.6, 1.2 and 1.8 s later.</p>
 
-<p><b>Without ordered requests, segmented announce and pull was ahead of WOOF and of announce and pull on Waggle at every
-<i>k</i></b>: by 1.41 / 0.94 / 0.55 / 0.52 s against WOOF and 0.46 / 0.31 / 0.29 / 0.70 s against announce and pull. Its last host held all
-four proofs at 3.73 s, against 4.07 s for WOOF and 5.28 s for announce and pull.</p>
+<p><b>Without ordered requests, segmented announce and pull was ahead of WOOF as is and of announce and pull on Waggle at
+every <i>k</i></b>: by 1.41 / 0.94 / 0.55 / 0.52 s against WOOF as is and 0.46 / 0.31 / 0.29 / 0.70 s against announce and pull. Its last host
+held all four proofs at 3.73 s, against 4.07 s for WOOF as is and 5.28 s for announce and pull.</p>
+
+<p><b>With ordered requests on both sides,</b> segmented announce and pull was ahead of WOOF with ordered requests and
+pushes by 0.20 / 0.40 / 0.16 / 0.05 s for one to four proofs; its last host was 0.05 s later, and it sent
+15.7 against 21.6 MB per host.</p>
 
 <p><b>Ordering requests traded the later proofs for the first ones.</b> It made the first two proofs 0.13 and
 0.13 s faster and the last two 0.63 and 0.78 s slower, and the last host went from
@@ -184,7 +192,8 @@ four proofs at 3.73 s, against 4.07 s for WOOF and 5.28 s for announce and pull.
 
 <p><b>Fewer bytes than WOOF.</b> With relays not pushing, the producers' 8,192 pushes were the only pieces nobody
 asked for. Every other piece went to a host that requested it, and hosts sent 1.01 piece messages per piece held,
-against 1.44 for WOOF, whose relays push pieces on as well as answer requests.</p>
+against 1.44 for WOOF as is and 1.39 with ordered requests and pushes, whose relays push pieces on as
+well as answer requests.</p>
 
 <div class="finding note"><p><b>Two settings changed together.</b> Segmented announce and pull differs from WOOF both in
 relays not pushing and in requesting without the 100 ms delay. We did not run the two separately, so we cannot say which
@@ -192,14 +201,14 @@ made the difference.</p></div>
 
 <div class="finding note"><p><b>Bytes are not matched.</b> WOOF and the segmented rows send the producer's 2,400-byte
 signature over the Merkle root with a host's first pieces of a proof: 5.4% of the segmented row's bytes and
-9.2% of WOOF's. Announce and pull on Waggle sends no signature; a fetched proof is only length-checked.</p></div>
+9.2% of the bytes of WOOF as is. Announce and pull on Waggle sends no signature; a fetched proof is only length-checked.</p></div>
 
 <h2 id="conclusion">4. Conclusion</h2>
 
-<p>With staggered aggregators, segmented announce and pull was the fastest of the four in this run. Without ordered
+<p>With staggered aggregators, segmented announce and pull was the fastest of the five in this run. Without ordered
 requests it had the best time for three and four proofs and the shortest tail, 3.25 s for all four at the 95th
 percentile; with ordered requests it had the best time for one and two proofs, 1.34 s for the first. It sent
-about a third fewer bytes than WOOF and a fifth more than announce and pull, which carries no signature.</p>
+about a third fewer bytes than WOOF as is and a fifth more than announce and pull, which carries no signature.</p>
 
 <p><b>Not tried:</b> relays not pushing and the request delay as separate changes, a second seed, all four aggregators
 broadcasting together, and a softer ordering rule, such as starting the next proof once the first is mostly complete.</p>
@@ -214,12 +223,12 @@ broadcasting together, and a softer ordering rule, such as starting the next pro
 <div class="scroll">
 <table class="app">
 <tr><th>Row</th><th>Extra flags</th><th>Commit</th><th>Binary (sha256)</th></tr>
-<tr><td>WOOF</td><td><code>--modes waggle</code></td><td><code>0c77be3</code></td><td><code>76ca11a0189c442a…</code></td></tr>
+<tr><td>WOOF as is</td><td><code>--modes waggle</code></td><td><code>0c77be3</code></td><td><code>76ca11a0189c442a…</code></td></tr>
+<tr><td>WOOF, requests and pushes ordered</td><td><code>--modes waggle --waggle-oldest-first --waggle-ordered-pushes</code></td><td><code>486315f</code></td><td><code>135a5728df439489…</code></td></tr>
 <tr><td>Segmented announce and pull</td><td><code>--modes waggle --waggle-ordered-pushes --waggle-push-window-ms 0 --waggle-request-delay-ms 0</code></td><td><code>de765e5</code></td><td><code>160d78dd55459657…</code></td></tr>
 <tr><td>Segmented announce and pull, ordered requests</td><td><code>--modes waggle --waggle-oldest-first --waggle-ordered-pushes --waggle-push-window-ms 0 --waggle-request-delay-ms 0</code></td><td><code>de765e5</code></td><td><code>160d78dd55459657…</code></td></tr>
 <tr><td>Announce and pull on Waggle</td><td><code>--modes announce_pull_waggle</code></td><td><code>c513d26</code></td><td><code>d9655fa594393f51…</code></td></tr>
 <tr><td>WOOF, requests ordered (section 2 only)</td><td><code>--modes waggle --waggle-oldest-first</code></td><td><code>0c77be3</code></td><td><code>76ca11a0189c442a…</code></td></tr>
-<tr><td>WOOF, requests and pushes ordered (section 2 only)</td><td><code>--modes waggle --waggle-oldest-first --waggle-ordered-pushes</code></td><td><code>486315f</code></td><td><code>135a5728df439489…</code></td></tr>
 </table>
 </div>
 
@@ -274,8 +283,8 @@ function lines(id, xs, series, opt) {
 const two = v => v.toFixed(2);
 
 // All numbers: staggered-proofs-data.json. Seed 42, 3,713 hosts.
-lines('c-k', ['1', '2', '3', '4'], [{"name": "", "color": "#009E73", "values": [2.88, 3.22, 3.41, 3.77]}, {"name": "", "color": "#0072B2", "values": [1.47, 2.28, 2.86, 3.25]}, {"name": "", "color": "#8e5ea2", "values": [1.34, 2.15, 3.49, 4.03]}, {"name": "", "color": "#56B4E9", "values": [1.93, 2.59, 3.15, 3.95]}], { ymin: 1, ymax: 4.5, ystep: 0.5, xlabel: 'proofs per committee held' });
-hbar('c-mb', [{"label": "WOOF", "value": 22.9, "color": "#009E73"}, {"label": "segmented", "value": 15.5, "color": "#0072B2"}, {"label": "segmented, ordered requests", "value": 15.7, "color": "#8e5ea2"}, {"label": "announce and pull", "value": 12.8, "color": "#56B4E9"}], { fmt: v => v.toFixed(1), max: 26, width: 440, labelW: 190 });
+lines('c-k', ['1', '2', '3', '4'], [{"name": "", "color": "#009E73", "values": [2.88, 3.22, 3.41, 3.77]}, {"name": "", "color": "#E69F00", "values": [1.54, 2.55, 3.65, 4.08]}, {"name": "", "color": "#0072B2", "values": [1.47, 2.28, 2.86, 3.25]}, {"name": "", "color": "#8e5ea2", "values": [1.34, 2.15, 3.49, 4.03]}, {"name": "", "color": "#56B4E9", "values": [1.93, 2.59, 3.15, 3.95]}], { ymin: 1, ymax: 4.5, ystep: 0.5, xlabel: 'proofs per committee held' });
+hbar('c-mb', [{"label": "WOOF as is", "value": 22.9, "color": "#009E73"}, {"label": "WOOF, ordered", "value": 21.6, "color": "#E69F00"}, {"label": "segmented", "value": 15.5, "color": "#0072B2"}, {"label": "segmented, ordered", "value": 15.7, "color": "#8e5ea2"}, {"label": "announce and pull", "value": 12.8, "color": "#56B4E9"}], { fmt: v => v.toFixed(1), max: 26, width: 440, labelW: 190 });
 </script>
 </body>
 </html>
