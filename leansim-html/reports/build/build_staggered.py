@@ -13,6 +13,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent
 rows = {r["key"]: r for r in json.loads((HERE / "staggered-rows.json").read_text())["rows"]}
+fault_doc = json.loads((HERE / "faults-rows.json").read_text())
+fault_rows = {(r["faults"], r["key"]): r for r in fault_doc["rows"]}
 proof_page = (OUT / "proof-propagation-report.html").read_text()
 
 LABEL = {
@@ -188,9 +190,57 @@ for key in ("woof", "woof_both_ordered", "segmented", "segmented_ordered", "ap_w
     app.append(f"<tr><td>{LABEL[key]}</td><td><code>{FLAGS[key]}</code></td><td><code>{r['commit'][:7]}</code></td>"
                f"<td><code>{r['binary'][:16]}…</code></td></tr>")
 V["appendix_rows"] = "\n".join(app)
+
+# Section 4: 1% of hosts withholding or crashing. Times are over the hosts that do neither.
+FAULTS = ("withholding", "crashing")
+assert set(fault_rows) == {(f, k) for f in FAULTS for k in TABLE} | {("none", "ap_waggle")}
+HONEST = 3713 - 38
+assert len({(r["commit"], r["binary"]) for r in fault_rows.values()}) == 1  # one build ran them all
+for (fault, key), r in fault_rows.items():
+    if fault == "none":
+        assert r["faulty_hosts"] == 0 and r["hosts_measured"] == 3713 and r["deliveries"][0] == r["deliveries"][1]
+        continue
+    # 38 hosts are 1% of 3,713 rounded up; every other host held all four proofs of every committee.
+    assert r["faulty_hosts"] == 38 == -(-3713 // 100) and r["hosts_measured"] == HONEST == 3675, (fault, key)
+    assert all(r["held_k"][str(k)]["hosts"] == HONEST for k in range(1, 5)), (fault, key)
+    summary = r["fault_summary"]
+    assert summary["honest_hosts"] == HONEST and (summary["withholders"], summary["crashing"]) == ((38, 0) if fault == "withholding" else (0, 38))
+    if fault == "crashing":
+        # Crash 1 s after position 0's broadcast (22.2 s into the run); peers held the connections about 10 s.
+        assert summary["crash_ms"] == 23200 == rows[key]["release_ms"] + 1000 and summary["crash_logged_ms"] == [23200, 23200]
+        assert 9900 <= summary["connection_kept_ms_p50"] <= 10200 and summary["connection_kept_ms_min"] > 9000, (key, summary)
+
+
+def fault_free(key):
+    """The row without faults that a fault row is compared with: for announce and pull, the 1 s rerun."""
+    return fault_rows[("none", key)] if key == "ap_waggle" else rows[key]
+
+
+def fault_mb(r):
+    return r["mb_sent_per_host"] if "mb_sent_per_host" in r else r["mean_sent_bytes"] / 1e6
+
+
+fault_cells, rises = [], []
+for key in TABLE:
+    free = fault_free(key)
+    vals = []
+    for r in [free] + [fault_rows[(f, key)] for f in FAULTS]:
+        vals += [s2(r["held_k"]["1"]["p95_ms"]), s2(r["held_k"]["4"]["p95_ms"])]
+        assert abs(fault_mb(r) / fault_mb(free) - 1) < 0.03, (key, fault_mb(r), fault_mb(free))
+        rises += [s2(r["held_k"][str(k)]["p95_ms"]) - s2(free["held_k"][str(k)]["p95_ms"]) for k in range(1, 5)]
+    label = LABEL[key] + (", 1 s timeout" if key == "ap_waggle" else "")
+    fault_cells.append(f'<tr><td><i class="sw" style="background:{COLOR[key]}"></i>{label}</td>'
+                       + "".join(('<td class="g">' if i % 2 == 0 else "<td>") + f"{v}</td>" for i, v in enumerate(vals)) + "</tr>")
+V["fault_table_rows"] = "\n".join(fault_cells)
+V["fault_max_rise"] = max(rises)  # over one to four proofs, both kinds of fault
+assert Decimal("0.4") < max(rises) < Decimal("0.6")
+# The 1 s timeout row without faults is not section 3's row (10 s timeout).
+assert fault_rows[("none", "ap_waggle")]["held_k"]["4"]["p95_ms"] != p95("ap_waggle", 4)
+V["fault_commit"] = fault_rows[("none", "ap_waggle")]["commit"][:7]
+V["fault_binary"] = fault_rows[("none", "ap_waggle")]["binary"][:16]
 assert rows["segmented"]["commit"] == rows["segmented_ordered"]["commit"]
 V["commit_short"] = rows["segmented"]["commit"][:7]
-V["updated"] = "2 December 2026"
+V["updated"] = "3 December 2026"
 
 style_match = re.search(r"<style>.*?</style>", proof_page, re.S)
 assert style_match
@@ -214,6 +264,8 @@ data = {
     "rows": [{"key": k, "label": LABEL[k], "flags": FLAGS[k], **{f: rows[k][f] for f in (
         "commit", "binary", "topology", "roster", "settings", "nodes", "proofs", "proof_bytes", "deliveries",
         "held_k", "mean_sent_bytes", "chunks_signed", "chunks_unsigned", "woof_push")}} for k in LABEL],
+    "fault_rows_description": fault_doc["source"],
+    "fault_rows": [{"label": LABEL[r["key"]], **r} for r in fault_doc["rows"]],
 }
 (OUT / "staggered-proofs-data.json").write_text(json.dumps(data, indent=1) + "\n")
 print("wrote", OUT / "staggered-proofs-report.html", len(page), "bytes")

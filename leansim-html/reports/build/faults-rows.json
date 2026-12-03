@@ -1,0 +1,603 @@
+{
+ "source": "Second slot, seed 42, of the runs in ~/dev/leansim-faults/output-faults on p2psims (run-faults.sh). Values as printed from output-faults/results.jsonl, which check-faults.py writes from each run's comparison.json; ten of the eleven rows were checked against a second printout from the run log (all but WOOF as is with crashing hosts). held_k times are over hosts_measured: the hosts that neither withhold nor crash. mb_sent_per_host is over all 3,713 hosts.",
+ "rows": [
+  {
+   "key": "ap_waggle",
+   "faults": "none",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 0,
+   "faulty_supernodes": 0,
+   "hosts_measured": 3713,
+   "held_k": {
+    "1": {
+     "hosts": 3713,
+     "p50_ms": 1366,
+     "p95_ms": 1859,
+     "last_ms": 2755
+    },
+    "2": {
+     "hosts": 3713,
+     "p50_ms": 2058,
+     "p95_ms": 2559,
+     "last_ms": 3755
+    },
+    "3": {
+     "hosts": 3713,
+     "p50_ms": 2602,
+     "p95_ms": 3114,
+     "last_ms": 4131
+    },
+    "4": {
+     "hosts": 3713,
+     "p50_ms": 3234,
+     "p95_ms": 3797,
+     "last_ms": 4903
+    }
+   },
+   "mb_sent_per_host": 13.81,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "counters": {
+    "fetch_timeouts": 18050,
+    "duplicate_proofs": 18074,
+    "fetches_withheld": 0
+   }
+  },
+  {
+   "key": "woof",
+   "faults": "withholding",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1795,
+     "p95_ms": 2912,
+     "last_ms": 3448
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 2788,
+     "p95_ms": 3236,
+     "last_ms": 3665
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 3113,
+     "p95_ms": 3442,
+     "last_ms": 3880
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3543,
+     "p95_ms": 3841,
+     "last_ms": 4641
+    }
+   },
+   "mb_sent_per_host": 22.75,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "counters": {
+    "pushes": 7800042,
+    "replies": 13978458,
+    "requests": 14122944,
+    "request_timeouts": 1204387
+   },
+   "fault_summary": {
+    "withholders": 38,
+    "crashing": 0,
+    "honest_hosts": 3675
+   }
+  },
+  {
+   "key": "woof_both_ordered",
+   "faults": "withholding",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1254,
+     "p95_ms": 1912,
+     "last_ms": 2502
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 2153,
+     "p95_ms": 2811,
+     "last_ms": 3759
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 3379,
+     "p95_ms": 3756,
+     "last_ms": 5404
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3809,
+     "p95_ms": 4509,
+     "last_ms": 7231
+    }
+   },
+   "mb_sent_per_host": 21.083,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "counters": {
+    "pushes": 7254240,
+    "replies": 13315394,
+    "requests": 13410705,
+    "request_timeouts": 468898
+   },
+   "fault_summary": {
+    "withholders": 38,
+    "crashing": 0,
+    "honest_hosts": 3675
+   }
+  },
+  {
+   "key": "segmented",
+   "faults": "withholding",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1147,
+     "p95_ms": 1727,
+     "last_ms": 2632
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 1979,
+     "p95_ms": 2394,
+     "last_ms": 3032
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 2523,
+     "p95_ms": 2951,
+     "last_ms": 3698
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3040,
+     "p95_ms": 3482,
+     "last_ms": 4621
+    }
+   },
+   "mb_sent_per_host": 15.476,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "counters": {
+    "pushes": 8192,
+    "replies": 15306671,
+    "requests": 15379349,
+    "request_timeouts": 183601
+   },
+   "fault_summary": {
+    "withholders": 38,
+    "crashing": 0,
+    "honest_hosts": 3675
+   }
+  },
+  {
+   "key": "segmented_ordered",
+   "faults": "withholding",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1158,
+     "p95_ms": 1639,
+     "last_ms": 2832
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 2006,
+     "p95_ms": 2592,
+     "last_ms": 4477
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 2938,
+     "p95_ms": 3767,
+     "last_ms": 6404
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3699,
+     "p95_ms": 4521,
+     "last_ms": 7831
+    }
+   },
+   "mb_sent_per_host": 15.8,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "counters": {
+    "pushes": 8192,
+    "replies": 15274936,
+    "requests": 15340872,
+    "request_timeouts": 145070
+   },
+   "fault_summary": {
+    "withholders": 38,
+    "crashing": 0,
+    "honest_hosts": 3675
+   }
+  },
+  {
+   "key": "ap_waggle",
+   "faults": "withholding",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1501,
+     "p95_ms": 2044,
+     "last_ms": 3619
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 2159,
+     "p95_ms": 2669,
+     "last_ms": 4015
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 2668,
+     "p95_ms": 3305,
+     "last_ms": 4859
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3336,
+     "p95_ms": 4081,
+     "last_ms": 5458
+    }
+   },
+   "mb_sent_per_host": 13.892,
+   "deliveries": [
+    237568,
+    237568
+   ],
+   "counters": {
+    "fetch_timeouts": 22645,
+    "duplicate_proofs": 19568,
+    "fetches_withheld": 3080
+   },
+   "fault_summary": {
+    "withholders": 38,
+    "crashing": 0,
+    "honest_hosts": 3675
+   }
+  },
+  {
+   "key": "woof",
+   "faults": "crashing",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1740,
+     "p95_ms": 2871,
+     "last_ms": 3422
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 2785,
+     "p95_ms": 3210,
+     "last_ms": 3601
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 3085,
+     "p95_ms": 3401,
+     "last_ms": 3994
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3753,
+     "p95_ms": 3986,
+     "last_ms": 4180
+    }
+   },
+   "mb_sent_per_host": 22.707,
+   "deliveries": [
+    235185,
+    237568
+   ],
+   "counters": {
+    "pushes": 7868032,
+    "replies": 13858377,
+    "requests": 13896647,
+    "request_timeouts": 1101573
+   },
+   "fault_summary": {
+    "withholders": 0,
+    "crashing": 38,
+    "honest_hosts": 3675,
+    "crash_ms": 23200,
+    "crash_logged_ms": [
+     23200,
+     23200
+    ],
+    "connections_lost": 1204,
+    "connection_kept_ms_min": 9359,
+    "connection_kept_ms_p50": 10082,
+    "connection_kept_ms_max": 12566
+   }
+  },
+  {
+   "key": "woof_both_ordered",
+   "faults": "crashing",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1218,
+     "p95_ms": 1784,
+     "last_ms": 2481
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 2101,
+     "p95_ms": 2649,
+     "last_ms": 3608
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 2959,
+     "p95_ms": 3640,
+     "last_ms": 4445
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3666,
+     "p95_ms": 4081,
+     "last_ms": 5512
+    }
+   },
+   "mb_sent_per_host": 21.362,
+   "deliveries": [
+    235183,
+    237568
+   ],
+   "counters": {
+    "pushes": 7534582,
+    "replies": 13287915,
+    "requests": 13298369,
+    "request_timeouts": 455782
+   },
+   "fault_summary": {
+    "withholders": 0,
+    "crashing": 38,
+    "honest_hosts": 3675,
+    "crash_ms": 23200,
+    "crash_logged_ms": [
+     23200,
+     23200
+    ],
+    "connections_lost": 1204,
+    "connection_kept_ms_min": 9351,
+    "connection_kept_ms_p50": 10075,
+    "connection_kept_ms_max": 10980
+   }
+  },
+  {
+   "key": "segmented",
+   "faults": "crashing",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1103,
+     "p95_ms": 1603,
+     "last_ms": 2520
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 1868,
+     "p95_ms": 2307,
+     "last_ms": 3005
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 2441,
+     "p95_ms": 2860,
+     "last_ms": 3259
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3050,
+     "p95_ms": 3282,
+     "last_ms": 3743
+    }
+   },
+   "mb_sent_per_host": 15.346,
+   "deliveries": [
+    235387,
+    237568
+   ],
+   "counters": {
+    "pushes": 8192,
+    "replies": 15185631,
+    "requests": 15192663,
+    "request_timeouts": 110251
+   },
+   "fault_summary": {
+    "withholders": 0,
+    "crashing": 38,
+    "honest_hosts": 3675,
+    "crash_ms": 23200,
+    "crash_logged_ms": [
+     23200,
+     23200
+    ],
+    "connections_lost": 1204,
+    "connection_kept_ms_min": 9519,
+    "connection_kept_ms_p50": 10075,
+    "connection_kept_ms_max": 11869
+   }
+  },
+  {
+   "key": "segmented_ordered",
+   "faults": "crashing",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1113,
+     "p95_ms": 1413,
+     "last_ms": 2869
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 1925,
+     "p95_ms": 2299,
+     "last_ms": 3687
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 2726,
+     "p95_ms": 3497,
+     "last_ms": 4898
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3501,
+     "p95_ms": 4062,
+     "last_ms": 6098
+    }
+   },
+   "mb_sent_per_host": 15.539,
+   "deliveries": [
+    235435,
+    237568
+   ],
+   "counters": {
+    "pushes": 8192,
+    "replies": 15148350,
+    "requests": 15150330,
+    "request_timeouts": 70892
+   },
+   "fault_summary": {
+    "withholders": 0,
+    "crashing": 38,
+    "honest_hosts": 3675,
+    "crash_ms": 23200,
+    "crash_logged_ms": [
+     23200,
+     23200
+    ],
+    "connections_lost": 1204,
+    "connection_kept_ms_min": 9993,
+    "connection_kept_ms_p50": 10075,
+    "connection_kept_ms_max": 10421
+   }
+  },
+  {
+   "key": "ap_waggle",
+   "faults": "crashing",
+   "commit": "bb648ae4fb25e343691bbfe7bec03f6ec2cd7013",
+   "binary": "3208919753f739ac3dff20425700bd0eec06683814c2f64d261ff53c87b65d35",
+   "faulty_hosts": 38,
+   "faulty_supernodes": 4,
+   "hosts_measured": 3675,
+   "held_k": {
+    "1": {
+     "hosts": 3675,
+     "p50_ms": 1370,
+     "p95_ms": 1863,
+     "last_ms": 2727
+    },
+    "2": {
+     "hosts": 3675,
+     "p50_ms": 2069,
+     "p95_ms": 2587,
+     "last_ms": 4317
+    },
+    "3": {
+     "hosts": 3675,
+     "p50_ms": 2643,
+     "p95_ms": 3180,
+     "last_ms": 4738
+    },
+    "4": {
+     "hosts": 3675,
+     "p50_ms": 3256,
+     "p95_ms": 3828,
+     "last_ms": 5192
+    }
+   },
+   "mb_sent_per_host": 13.729,
+   "deliveries": [
+    235632,
+    237568
+   ],
+   "counters": {
+    "fetch_timeouts": 18369,
+    "duplicate_proofs": 18118,
+    "fetches_withheld": 0
+   },
+   "fault_summary": {
+    "withholders": 0,
+    "crashing": 38,
+    "honest_hosts": 3675,
+    "crash_ms": 23200,
+    "crash_logged_ms": [
+     23200,
+     23200
+    ],
+    "connections_lost": 1204,
+    "connection_kept_ms_min": 9347,
+    "connection_kept_ms_p50": 10084,
+    "connection_kept_ms_max": 13332
+   }
+  }
+ ]
+}

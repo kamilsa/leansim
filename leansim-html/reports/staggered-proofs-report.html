@@ -87,13 +87,17 @@ table.app th, table.app td { text-align: left; white-space: normal; vertical-ali
 table.app td:first-child { min-width: 180px; }
 table.app td:nth-child(2) code { word-break: break-word; }
 table.app td:nth-child(3), table.app td:nth-child(4) { white-space: nowrap; }
+table.faults th { text-align: right; }
+table.faults th[rowspan] { text-align: left; vertical-align: bottom; }
+table.faults th[colspan] { text-align: center; }
+table.faults .g { border-left: 1px solid var(--line); }
 </style>
 </head>
 <body>
 <main>
 
 <h1>Broadcasting staggered committee proofs</h1>
-<p class="sub">leansim experiments at commit <code>de765e5</code> · updated 2 December 2026 · Shadow simulations of 16 committees on 3,713 hosts</p>
+<p class="sub">leansim experiments at commit <code>de765e5</code> · updated 3 December 2026 · Shadow simulations of 16 committees on 3,713 hosts</p>
 
 <div class="summary">
 <p><b>Summary.</b> When a committee's four aggregators broadcast 0.6 s apart, as the pq consensus specs have them do,
@@ -103,7 +107,9 @@ whole proof on Waggle.
 <b>Segmented announce and pull, where only the producer pushes and every other host pulls pieces, led at every number of
 proofs in one of its two forms:</b> with ordered requests it got the first proof of every committee to 95% of hosts in
 1.34 s, without them all four in 3.25 s and the last host in 3.73 s. It sent 15.5 to 15.7 MB per
-host, about a third less than WOOF as is and a fifth more than announce and pull. One seed.</p>
+host, about a third less than WOOF as is and a fifth more than announce and pull. With 1% of hosts
+withholding or crashing, every other host still held all four proofs of every committee, and the 95th-percentile times
+rose by at most 0.49 s. One seed.</p>
 </div>
 
 <h2 id="setup">1. What we simulate and what we measure</h2>
@@ -203,7 +209,33 @@ made the difference.</p></div>
 signature over the Merkle root with a host's first pieces of a proof: 5.4% of the segmented row's bytes and
 9.2% of the bytes of WOOF as is. Announce and pull on Waggle sends no signature; a fetched proof is only length-checked.</p></div>
 
-<h2 id="conclusion">4. Conclusion</h2>
+<h2 id="faults">4. Withholding and crashing hosts</h2>
+
+<p><b>Withholding hosts.</b> 38 hosts (1%), none of them an aggregator, behave like any other host: they receive proofs,
+advertise or announce what they hold and request what they lack. They never send a piece or a proof to anyone.</p>
+
+<p><b>Crashing hosts.</b> The same 38 hosts stop 1 s after position 0's broadcast without closing their connections, and
+do not come back. Their peers kept the connections for about 10 s.</p>
+
+<div class="scroll">
+<table class="faults">
+<tr><th rowspan="2">95th-percentile host (s)</th><th colspan="2" class="g">No faults</th><th colspan="2" class="g">1% withholding</th><th colspan="2" class="g">1% crashing</th></tr>
+<tr><th class="g">1 proof</th><th>4 proofs</th><th class="g">1 proof</th><th>4 proofs</th><th class="g">1 proof</th><th>4 proofs</th></tr>
+<tr><td><i class="sw" style="background:#009E73"></i>WOOF as is</td><td class="g">2.88</td><td>3.77</td><td class="g">2.91</td><td>3.84</td><td class="g">2.87</td><td>3.99</td></tr>
+<tr><td><i class="sw" style="background:#E69F00"></i>WOOF, requests and pushes ordered</td><td class="g">1.54</td><td>4.08</td><td class="g">1.91</td><td>4.51</td><td class="g">1.78</td><td>4.08</td></tr>
+<tr><td><i class="sw" style="background:#0072B2"></i>Segmented announce and pull</td><td class="g">1.47</td><td>3.25</td><td class="g">1.73</td><td>3.48</td><td class="g">1.60</td><td>3.28</td></tr>
+<tr><td><i class="sw" style="background:#8e5ea2"></i>Segmented announce and pull, ordered requests</td><td class="g">1.34</td><td>4.03</td><td class="g">1.64</td><td>4.52</td><td class="g">1.41</td><td>4.06</td></tr>
+<tr><td><i class="sw" style="background:#56B4E9"></i>Announce and pull on Waggle, 1 s timeout</td><td class="g">1.86</td><td>3.80</td><td class="g">2.04</td><td>4.08</td><td class="g">1.86</td><td>3.83</td></tr>
+</table>
+</div>
+<p class="small">Seed 42. Seconds from position 0's broadcast, over the 3,675 hosts that neither withheld nor crashed (all
+3,713 without faults). All of them held all four proofs of every committee in every row.</p>
+
+<p>Announce and pull on Waggle ran here with a 1 s fetch timeout, also in its row without faults: a fetch with no proof
+back goes to the next announcer after 1 s, against 10 s in section 3. MB sent per host changed by less than 3% in every
+row.</p>
+
+<h2 id="conclusion">5. Conclusion</h2>
 
 <p>With staggered aggregators, segmented announce and pull was the fastest of the five in this run. Without ordered
 requests it had the best time for three and four proofs and the shortest tail, 3.25 s for all four at the 95th
@@ -211,7 +243,8 @@ percentile; with ordered requests it had the best time for one and two proofs, 1
 about a third fewer bytes than WOOF as is and a fifth more than announce and pull, which carries no signature.</p>
 
 <p><b>Not tried:</b> relays not pushing and the request delay as separate changes, a second seed, all four aggregators
-broadcasting together, and a softer ordering rule, such as starting the next proof once the first is mostly complete.</p>
+broadcasting together, a softer ordering rule, such as starting the next proof once the first is mostly complete, and
+larger shares of withholding or crashing hosts and other crash times.</p>
 
 <h2 id="appendix">Appendix: settings and data</h2>
 
@@ -235,9 +268,15 @@ broadcasting together, and a softer ordering rule, such as starting the next pro
 <p>The request-delay setting (<code>--waggle-request-delay-ms</code>, default 100) is commit <code>de765e5</code>;
 with every setting at its default that binary reproduced the previous one byte for byte in a 16-host run, and in a
 16-host run with the 0 ms push window relays pushed nothing and every proof reached every host. With a 0 ms push window,
-<code>--waggle-ordered-pushes</code> has no effect: relays never push. Every number on this page is computed by <code>build/build_staggered.py</code> from
-<code>build/staggered-rows.json</code>, taken from each run's <code>comparison.json</code>; the result rows are also in
-<code>staggered-proofs-data.json</code>, next to this page.</p>
+<code>--waggle-ordered-pushes</code> has no effect: relays never push.</p>
+
+<p>The rows of section 4 ran the flags of the five table rows plus <code>--withholders</code> or <code>--crashes</code>,
+and announce and pull on Waggle once more without either, at commit <code>bb648ae</code> (binary
+<code>3208919753f739ac…</code>), where the fetch timeout is 1 s.</p>
+
+<p>Every number on this page is computed by <code>build/build_staggered.py</code> from
+<code>build/staggered-rows.json</code> and <code>build/faults-rows.json</code>, taken from each run's
+<code>comparison.json</code>; the result rows are also in <code>staggered-proofs-data.json</code>, next to this page.</p>
 
 </main>
 <script>
