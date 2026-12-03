@@ -317,8 +317,25 @@ and control from first commitment time to run end. It excludes UDP/IP, packet
 overhead and retransmissions. Missing receivers are counted separately and not
 included in latency percentiles.
 
+Two faults can be added, each to a share of the hosts (1% when the flag has no
+value), drawn in one seeded order of the hosts that produce no proof, so both
+faults hit the same hosts and a larger share adds to a smaller one:
+
+- `--withholders [PERCENT]` (Waggle arms only): these hosts receive, advertise
+  and request as any host does but never send a piece or a proof. A peer that
+  asks one waits for its request timeout: 1 s for a whole proof on either
+  announce-and-pull arm, about 550 ms for a WOOF piece.
+- `--crashes [PERCENT]`: these hosts stop at `--crash-offset-ms` (default 1000)
+  after the last round's first release and stay gone. A crash sends nothing, so
+  peers keep the connection until QUIC's idle timeout; `faults` in the summary
+  says how long that took.
+
+With faults, readiness and the k-proof times are over the hosts that neither
+withhold nor crash; traffic is still over every host that reported. `woof_push`
+gains `request_timeouts` and `waggle_pull` gains `fetches_withheld`.
+
 This benchmark does not send signatures, perform real proof verification or
-recursion, model churn, or include parallel block traffic. Arrival latency is
+recursion, model hosts that rejoin, or include parallel block traffic. Arrival latency is
 not time from the start of a slot and does not validate a slot schedule by itself.
 
 ### Integrated Waggle slot

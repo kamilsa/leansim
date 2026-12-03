@@ -237,6 +237,99 @@ class SubnetProofCampaignTest(unittest.TestCase):
             per_subnet[producer["subnet"]].append(position)
         self.assertEqual(dict(per_subnet), {s: [0, 1, 2, 3] for s in range(4)})
 
+    def test_faulty_hosts_are_a_seeded_share_of_the_hosts_that_produce_no_proof(self):
+        nodes = [{"node_id": node} for node in range(200)]
+        producers = [{"subnet": 0, "producer": node} for node in range(0, 200, 10)]
+        pick = lambda percent, seed=42: CAMPAIGN["faulty_hosts"](nodes, producers, seed, percent)
+        self.assertEqual(pick(0), [])
+        # 1 % of 200 hosts, none of them a producer; a share that is not whole rounds up.
+        self.assertEqual(len(pick(1)), 2)
+        self.assertEqual(len(pick(1.2)), 3)
+        self.assertFalse(set(pick(50)) & {p["producer"] for p in producers})
+        # A larger share adds hosts to a smaller one's, and another seed picks other hosts.
+        self.assertLess(set(pick(1)), set(pick(10)))
+        self.assertEqual(pick(10), pick(10))
+        self.assertNotEqual(pick(10), pick(10, seed=43))
+        # More faulty hosts than hosts that produce no proof is an error, not a smaller draw.
+        self.assertEqual(len(pick(90)), 180)
+        with self.assertRaises(SystemExit):
+            pick(91)
+
+    def test_faults_are_one_percent_when_asked_for_and_absent_otherwise(self):
+        parse = CAMPAIGN["build_parser"]().parse_args
+        plain = parse(["out"])
+        self.assertEqual((plain.withholders, plain.crashes, plain.crash_offset_ms), (0, 0, 1000))
+        self.assertEqual(parse(["out", "--withholders", "--crashes"]).withholders, 1)
+        self.assertEqual(parse(["out", "--withholders", "--crashes"]).crashes, 1)
+        self.assertEqual(parse(["out", "--crashes", "2.5"]).crashes, 2.5)
+        base = dict(nodes=200, subnets=4, seconds=40, proof_bytes=200_000, dials=3, idontwant_bytes=1000,
+                    release_ms=10200, stagger_ms=0, aggregator_delay_ms=600, commitment_lead_ms=500,
+                    chunks=64, rounds=2, slot_ms=12000, crash_offset_ms=1000)
+        case = CAMPAIGN["make_case"](SimpleNamespace(**base), 42, 4)
+        producers = {p["producer"] for p in case[3]}
+        written = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, faults in (("none", {}), ("withhold", {"withholders": 1.0}), ("crash", {"crashes": 1.0})):
+                CAMPAIGN["generate"](Path(tmp) / name, "waggle", case, SimpleNamespace(**base, **faults))
+                written[name] = json.loads((Path(tmp) / name / "proof-settings.json").read_text())
+        # Fault-free settings carry no fault key, so they read as they did before faults existed.
+        self.assertFalse({"withholders", "crashing", "crash_ms"} & set(written["none"]))
+        self.assertEqual(len(written["withhold"]["withholders"]), 2)
+        self.assertNotIn("crashing", written["withhold"])
+        # The same hosts crash as withhold, one second into the last round's first release.
+        self.assertEqual(written["crash"]["crashing"], written["withhold"]["withholders"])
+        self.assertEqual(written["crash"]["crash_ms"], 10200 + 12000 + 1000)
+        self.assertFalse(set(written["crash"]["crashing"]) & producers)
+        for name in ("withhold", "crash"):
+            rest = {k: v for k, v in written[name].items() if k not in ("withholders", "crashing", "crash_ms")}
+            self.assertEqual(rest, written["none"])
+
+    def test_times_are_over_honest_hosts_and_a_crashed_host_may_miss_a_round(self):
+        # Host 0 produces. Host 2 withholds; host 3 crashes in round 1 before its count starts.
+        exp = {"subnet_count": 1, "geo_seed": 42, "aggregate_proof_bytes": 100}
+        nodes = [{"node_id": node, "seed_addrs": []} for node in range(4)]
+        later = CAMPAIGN["ROUND_SUBNETS"]
+        events = {
+            0: [("proof_release", 0, 6000), ("proof_complete", 0, 6000),
+                ("proof_release", later, 18000), ("proof_complete", later, 18000)],
+            1: [("proof_complete", 0, 6400), ("proof_complete", later, 18700)],
+            2: [("proof_complete", 0, 9000), ("proof_complete", later, 29000)],
+            3: [("proof_complete", 0, 6100)],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            CAMPAIGN["json_write"](path / "network.json", {"experiment": exp, "edges": [], "nodes": nodes})
+            CAMPAIGN["json_write"](path / "proof-settings.json", {
+                "mode": "waggle", "producers": [{"subnet": 0, "producer": 0}], "rounds": 2, "slot_ms": 12000,
+                "withholders": [2], "crashing": [3], "crash_ms": 17000})
+            for node, entries in events.items():
+                host = path / "shadow.data" / "hosts" / f"node-{node}"
+                host.mkdir(parents=True)
+                rows = [dict(event=kind, node_id=node, subnet=s, producer=0, ms=ms) for kind, s, ms in entries]
+                rows += [dict(event="proof_traffic", node_id=node, round=r, bytes=100, peers=1, pending_fetches=0)
+                         for r in ((0,) if node == 3 else (0, 1))]
+                if node == 3:
+                    rows.append(dict(event="proof_crash", node_id=3, ms=17000))
+                if node in (0, 1):
+                    rows.append(dict(event="proof_peer_lost", node_id=node, peer=3, ms=27000 + node * 100))
+                (host / "leansim.1.stdout").write_text("\n".join(map(json.dumps, rows)))
+            result = CAMPAIGN["summarize"](path)
+            first_round = (path / "receivers.csv").read_text().splitlines()
+            receivers = (path / "receivers-round1.csv").read_text().splitlines()
+        # Only hosts 0 and 1 are timed: the withholder's 29 s and the crashed host do not count.
+        self.assertEqual([r["held_k"][1]["hosts"] for r in result["rounds"]], [2, 2])
+        self.assertEqual([r["held_k"][1]["last_ms"] for r in result["rounds"]], [400, 700])
+        self.assertEqual([r["ready_last_ms"] for r in result["rounds"]], [400, 700])
+        # Traffic is over every host that reported; the crashed host has no row values in round 1.
+        self.assertEqual([r["quic_stream_bytes"] for r in result["rounds"]], [400, 300])
+        self.assertEqual(receivers[-1], "3,,0,,")
+        # The per-host file keeps every host's time, so a round before the crash reads as without faults.
+        self.assertEqual(first_round[-2:], ["2,3000,1,100,1", "3,100,1,100,1"])
+        self.assertEqual(result["faults"], {
+            "withholders": 1, "crashing": 1, "honest_hosts": 2, "crash_ms": 17000, "crash_logged_ms": [17000, 17000],
+            "connections_lost": 2, "connection_kept_ms_min": 10000, "connection_kept_ms_p50": 10000,
+            "connection_kept_ms_max": 10100})
+
     def test_proofs_are_cut_into_16_chunks_by_default(self):
         args = CAMPAIGN["build_parser"]().parse_args(["out"])
         self.assertEqual(args.chunks, 16)

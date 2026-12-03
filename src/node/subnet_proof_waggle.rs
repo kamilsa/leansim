@@ -77,6 +77,8 @@ impl Bitmap {
 struct Request {
     peer: PeerId,
     until: Instant,
+    /// The request passed `until` with no piece back and was counted as timed out.
+    timed_out: bool,
 }
 
 #[derive(Default)]
@@ -150,6 +152,8 @@ pub(crate) struct PushStats {
     pub(crate) pushes: u64,
     pub(crate) replies: u64,
     pub(crate) requests: u64,
+    /// Pieces requested again because the first request went unanswered until it timed out.
+    pub(crate) request_timeouts: u64,
 }
 
 struct Proof {
@@ -162,6 +166,10 @@ struct Proof {
     signatures: [u64; 2],
     /// Requests this host sent for the proof's pieces.
     requests: u64,
+    /// Requests sent again after the first went unanswered until it timed out.
+    request_timeouts: u64,
+    /// This host holds the proof back: it advertises its pieces but sends none.
+    withhold: bool,
     fanout: u8,
     push_window: Duration,
     /// Whether this host, as a relay, may push the piece it is receiving. Set per
@@ -200,6 +208,8 @@ impl Proof {
             commitment: Commitment::default(),
             signatures: [0; 2],
             requests: 0,
+            request_timeouts: 0,
+            withhold: false,
             fanout,
             push_window,
             relay_pushes: true,
@@ -296,7 +306,8 @@ impl Proof {
     }
 
     fn push(&mut self, senders: &Senders, mut indices: Vec<usize>, now: Instant, rng: &mut StdRng) {
-        if self.first_chunk.is_none()
+        if self.withhold
+            || self.first_chunk.is_none()
             || (!self.producer
                 && (!self.relay_pushes
                     || self
@@ -363,6 +374,17 @@ impl Proof {
             return;
         }
         let mut busy = BTreeSet::new();
+        // A request still recorded here got no piece back; count it once when it expires.
+        for req in self
+            .slots
+            .iter_mut()
+            .filter_map(|slot| slot.requested.as_mut())
+        {
+            if req.until <= now && !req.timed_out {
+                req.timed_out = true;
+                self.request_timeouts += 1;
+            }
+        }
         for req in self.slots.iter().filter_map(|slot| slot.requested) {
             if req.until > now && senders.contains_key(&req.peer) {
                 busy.insert(req.peer);
@@ -406,7 +428,11 @@ impl Proof {
                     self.requests += 1;
                     busy.insert(peer);
                     let until = now + timeout;
-                    self.slots[i].requested = Some(Request { peer, until });
+                    self.slots[i].requested = Some(Request {
+                        peer,
+                        until,
+                        timed_out: false,
+                    });
                     until
                 } else {
                     now + QUEUE_RETRY
@@ -474,7 +500,7 @@ impl Proof {
                             state.has = Some(has);
                             self.nudge_pull(now);
                         }
-                        if let Some(sender) = senders.get(&peer) {
+                        if let Some(sender) = senders.get(&peer).filter(|_| !self.withhold) {
                             for i in 0..count {
                                 if requests.get(i)
                                     && !has.get(i)
@@ -520,6 +546,8 @@ pub(crate) struct ProofWaggle {
     ordered_pushes: bool,
     /// How long after first hearing of a proof this host waits before requesting pieces.
     request_delay: Duration,
+    /// This host holds proofs back: it advertises and requests pieces but sends none.
+    withhold: bool,
     rng: StdRng,
     keypair: Keypair,
     /// Proofs this host accepts, with the key that must sign each commitment.
@@ -548,6 +576,7 @@ impl ProofWaggle {
             oldest_first: false,
             ordered_pushes: false,
             request_delay: DEFAULT_REQUEST_DELAY,
+            withhold: false,
             topic,
             rng: StdRng::seed_from_u64(seed ^ u64::from(node_id)),
             keypair: node_keypair(node_id),
@@ -596,6 +625,13 @@ impl ProofWaggle {
         self
     }
 
+    /// Makes this host a withholder: it takes part as any host does, advertising what it
+    /// holds and requesting what it lacks, but never pushes a piece or answers a request.
+    pub(crate) fn with_withholding(mut self, withhold: bool) -> Self {
+        self.withhold = withhold;
+        self
+    }
+
     /// Whether `key` is the unfinished proof of its committee that this host heard of first.
     fn is_turn(&self, key: ProofKey) -> bool {
         let Some(proof) = self.proofs.get(&key) else {
@@ -634,7 +670,7 @@ impl ProofWaggle {
     fn proof(&mut self, key: ProofKey) -> Option<&mut Proof> {
         let producer_key = self.roster.get(&key)?;
         let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
-        let (window, delay) = (self.push_window, self.request_delay);
+        let (window, delay, withhold) = (self.push_window, self.request_delay, self.withhold);
         Some(self.proofs.entry(key).or_insert_with(|| {
             let mut proof = Proof::new(
                 key,
@@ -646,6 +682,7 @@ impl ProofWaggle {
                 window,
             );
             proof.request_delay = delay;
+            proof.withhold = withhold;
             proof
         }))
     }
@@ -854,6 +891,7 @@ impl ProofWaggle {
         };
         for proof in self.proofs.values().filter(|p| keep(p.key)) {
             stats.requests += proof.requests;
+            stats.request_timeouts += proof.request_timeouts;
             let (pushed_to, sent) = if proof.producer {
                 (&mut stats.pushed_to_producer, &mut stats.sent_producer)
             } else {
@@ -1225,6 +1263,110 @@ mod tests {
             assert!(waggle.proofs[&newer].slots[1].pushes > 0);
             drop(receivers);
         }
+    }
+
+    /// An inventory from a peer that holds nothing and asks for piece `index`.
+    fn request(key: ProofKey, index: usize) -> ObjectPieces {
+        ObjectPieces {
+            object_id: codec().serialize(&key).unwrap(),
+            metadata: Some(vec![0, 1 << index]),
+            pieces: None,
+        }
+    }
+
+    #[test]
+    fn a_withholder_advertises_its_pieces_but_sends_none() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (root, chunks) = pieces(key, &[7; 64], 4);
+        let now = Instant::now();
+        for withhold in [false, true] {
+            let mut proof = Proof::new(
+                key,
+                node_keypair(2).public(),
+                4,
+                now,
+                false,
+                DEFAULT_FANOUT,
+                DEFAULT_PUSH_WINDOW,
+            );
+            proof.withhold = withhold;
+            let asker = PeerId::random();
+            let (tx, rx) = async_channel::bounded(1024);
+            let senders = BTreeMap::from([(asker, tx)]);
+            let mut rng = StdRng::seed_from_u64(9);
+            // A piece arrives inside the push window: a relay pushes it on, a withholder does not.
+            let from = PeerId::random();
+            proof.receive(
+                from,
+                chunk(Some(2), root, &chunks[0]),
+                &senders,
+                64,
+                now,
+                &mut rng,
+            );
+            assert_eq!(proof.slots[0].pushes > 0, !withhold);
+            // A piece that arrives after the window is pushed by neither.
+            let late = now + Duration::from_secs(1);
+            proof.receive(
+                from,
+                chunk(None, root, &chunks[1]),
+                &senders,
+                64,
+                late,
+                &mut rng,
+            );
+            assert_eq!(proof.slots[1].pushes, 0);
+            // The peer asks for that piece: only a relay answers.
+            proof.receive(asker, request(key, 1), &senders, 64, late, &mut rng);
+            assert_eq!(proof.slots[1].replies, u32::from(!withhold));
+            // Either way the peer is told which pieces this host holds.
+            while rx.try_recv().is_ok() {}
+            proof.peers.get_mut(&asker).unwrap().announced = None;
+            proof.announce(&senders, now);
+            let inventory = rx.try_recv().unwrap();
+            assert!(inventory.pieces.is_none());
+            assert_eq!(inventory.metadata.unwrap()[0], 0b11);
+        }
+    }
+
+    #[test]
+    fn a_request_sent_again_after_its_timeout_is_counted() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let now = Instant::now();
+        let mut proof = Proof::new(
+            key,
+            node_keypair(2).public(),
+            4,
+            now,
+            false,
+            DEFAULT_FANOUT,
+            DEFAULT_PUSH_WINDOW,
+        );
+        let peer = PeerId::random();
+        let (tx, _rx) = async_channel::bounded(1024);
+        let senders = BTreeMap::from([(peer, tx)]);
+        let mut rng = StdRng::seed_from_u64(9);
+        // The peer advertises every piece and answers nothing.
+        let mut all = Bitmap::default();
+        (0..4).for_each(|i| all.set(i));
+        proof.peers.entry(peer).or_default().has = Some(all);
+        let timeout = Duration::from_millis(550);
+        proof.pull(&senders, now, timeout, &mut rng);
+        assert_eq!((proof.requests, proof.request_timeouts), (1, 0));
+        // Before the timeout the request stands; after it the piece is asked for again.
+        proof.pull(&senders, now + timeout / 2, timeout, &mut rng);
+        assert_eq!((proof.requests, proof.request_timeouts), (1, 0));
+        proof.pull(&senders, now + timeout, timeout, &mut rng);
+        assert_eq!((proof.requests, proof.request_timeouts), (2, 1));
+        // The expired request is counted once, however often the host looks again.
+        proof.pull(&senders, now + timeout + timeout / 2, timeout, &mut rng);
+        assert_eq!((proof.requests, proof.request_timeouts), (2, 1));
     }
 
     #[test]
