@@ -302,7 +302,8 @@ def generate(path, mode, case, args):
         settings["waggle_request_delay_ms"] = args.waggle_request_delay_ms
     # WOOF wire options and the EIP-8529 rule, written only when asked for.
     for name in ("waggle_object_id_bytes", "waggle_header_bytes", "waggle_send_queue",
-                 "waggle_skip_complete_peers", "waggle_push_skips_received", "woof_wire_stats"):
+                 "waggle_skip_complete_peers", "waggle_skip_covering_peers", "waggle_push_skips_received",
+                 "woof_wire_stats"):
         if mode == "waggle" and getattr(args, name, None):
             settings[name] = getattr(args, name)
     if mode == "waggle" and getattr(args, "waggle_announce_mode", "all") != "all":
@@ -577,6 +578,9 @@ def build_parser():
                         help="WOOF: messages queued per peer stream (Waggle's default, 100, when 0)")
     parser.add_argument("--waggle-skip-complete-peers", action="store_true",
                         help="WOOF: omit an announcement to a peer known to hold every chunk (EIP-8529)")
+    parser.add_argument("--waggle-skip-covering-peers", action="store_true",
+                        help="WOOF: omit an announcement to a peer known to hold every chunk we hold "
+                             "(the stricter rule of the reverted EIP-8529 draft, bb18399)")
     parser.add_argument("--waggle-push-skips-received", action="store_true",
                         help="WOOF: never push a chunk to a peer that sent it to us (as Lighthouse)")
     parser.add_argument("--waggle-announce-mode", choices=("all", "stale"), default="all",

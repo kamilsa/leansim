@@ -190,6 +190,9 @@ pub(crate) struct WireOptions {
     pub(crate) header_padding: usize,
     /// EIP-8529 (1a7fbdc): omit an announcement to a peer known to hold every chunk.
     pub(crate) skip_complete_peers: bool,
+    /// Stricter (reverted EIP-8529 draft, bb18399): omit an announcement to a peer known to
+    /// hold every chunk in our `have`.
+    pub(crate) skip_covering_peers: bool,
     /// Push a chunk only to peers not known to hold it, counting the chunks they sent us,
     /// as Lighthouse does; otherwise a relay may push a chunk back to the peer it came from.
     pub(crate) push_skips_received: bool,
@@ -208,6 +211,13 @@ pub(crate) enum AnnounceMode {
     /// Every round, at most this many peers not yet told the current `have`, taken in
     /// turn from a random first peer per proof; rounds stop once every peer has been told.
     Stale(usize),
+}
+
+/// Whether an announcement of `have` to a peer in `state` is omitted under `wire`'s rules.
+fn omits(wire: WireOptions, state: &PeerProof, have: Bitmap, count: usize) -> bool {
+    let known = state.known();
+    (wire.skip_complete_peers && known.all(count))
+        || (wire.skip_covering_peers && known.includes(have))
 }
 
 /// Width of the time buckets of the per-type byte series.
@@ -409,15 +419,13 @@ impl Proof {
         request: Option<usize>,
     ) -> bool {
         let count = self.slots.len();
+        let (have, wire) = (self.have, self.wire);
         let state = self.peers.entry(peer).or_default();
         // An empty inventory says nothing: every peer on the topic is assumed to want the proof.
-        let mut announce = state.announced.unwrap_or_default() != self.have || request.is_some();
+        let mut announce = state.announced.unwrap_or_default() != have || request.is_some();
         // EIP-8529: a peer known to hold every chunk has nothing to request or push. It is
         // counted as told, so that each omitted announcement is counted once.
-        let skipped = announce
-            && request.is_none()
-            && self.wire.skip_complete_peers
-            && state.known().all(count);
+        let skipped = announce && request.is_none() && omits(wire, state, have, count);
         if skipped {
             announce = false;
             state.announced = Some(self.have);
@@ -584,10 +592,11 @@ impl Proof {
             if !stale(self, &peer) {
                 continue;
             }
-            // A peer known to hold every chunk is passed over without a message if the
-            // EIP-8529 rule is on; `send` counts it as skipped.
-            let free = self.wire.skip_complete_peers
-                && self.peers.get(&peer).is_some_and(|s| s.known().all(count));
+            // A peer an omission rule passes over gets no message; `send` counts it as skipped.
+            let free = self
+                .peers
+                .get(&peer)
+                .is_some_and(|s| omits(self.wire, s, have, count));
             if self.send(peer, sender, None, None) && !free {
                 told += 1;
                 self.announce_cursor = Some(peer);
@@ -1933,6 +1942,35 @@ mod tests {
             first.insert(told.iter().position(|&t| t).unwrap());
         }
         assert!(first.len() > 3, "first peers told: {first:?}");
+    }
+
+    #[test]
+    fn the_stricter_rule_omits_announcements_to_peers_known_to_hold_what_we_have() {
+        // We hold chunks 0 and 1 of 4.
+        let wire = WireOptions {
+            skip_covering_peers: true,
+            stats: true,
+            ..WireOptions::default()
+        };
+        let peers: Vec<PeerId> = (0..5).map(|_| PeerId::random()).collect();
+        let (mut proof, senders, receivers, _) = relay_with(wire, &peers);
+        let bits = |b| Bitmap::decode(&[b], 4).unwrap();
+        // Peer 0 announced exactly our chunks, peer 1 more, peer 2 only chunk 0; peer 3
+        // sent us chunk 0 and announced chunk 1; peer 4 told us nothing.
+        proof.peers.entry(peers[0]).or_default().has = Some(bits(0b0011));
+        proof.peers.entry(peers[1]).or_default().has = Some(bits(0b0111));
+        proof.peers.entry(peers[2]).or_default().has = Some(bits(0b0001));
+        let state = proof.peers.entry(peers[3]).or_default();
+        state.received = bits(0b0001);
+        state.has = Some(bits(0b0010));
+        proof.peers.entry(peers[4]).or_default();
+        proof.announce(&senders, Instant::now(), &mut StdRng::seed_from_u64(1));
+        assert_eq!(announced_to(&receivers), vec![false, false, true, false, true]);
+        assert_eq!(proof.stats.announcements_skipped, 3);
+        // A new chunk peer 1 lacks: now it is told too.
+        proof.have.set(3);
+        proof.announce(&senders, Instant::now(), &mut StdRng::seed_from_u64(1));
+        assert_eq!(announced_to(&receivers), vec![true, true, true, true, true]);
     }
 
     #[test]

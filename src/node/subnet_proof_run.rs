@@ -105,6 +105,10 @@ pub struct Settings {
     /// WOOF only: omit an announcement to a peer known to hold every chunk (EIP-8529).
     #[serde(default)]
     waggle_skip_complete_peers: bool,
+    /// WOOF only: omit an announcement to a peer known to hold every chunk we hold (the
+    /// stricter rule of the reverted EIP-8529 draft, bb18399).
+    #[serde(default)]
+    waggle_skip_covering_peers: bool,
     /// WOOF only: never push a chunk to a peer that sent it to us.
     #[serde(default)]
     waggle_push_skips_received: bool,
@@ -728,6 +732,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                         .waggle_header_bytes
                         .saturating_sub(COMMITMENT_SIGNATURE_BYTES),
                     skip_complete_peers: settings.waggle_skip_complete_peers,
+                    skip_covering_peers: settings.waggle_skip_covering_peers,
                     push_skips_received: settings.waggle_push_skips_received,
                     stats: settings.woof_wire_stats,
                     announce: announce_mode,
@@ -956,6 +961,7 @@ mod tests {
                 waggle_header_bytes: 0,
                 waggle_send_queue: 0,
                 waggle_skip_complete_peers: false,
+                waggle_skip_covering_peers: false,
                 waggle_push_skips_received: false,
                 woof_wire_stats: false,
                 waggle_announce_mode: AnnounceSetting::All,
@@ -1066,6 +1072,7 @@ mod tests {
         .unwrap();
         assert_eq!(old.roster(), vec![(0, key(0, 7)), (1, later(0, 7))]);
         assert!(!old.waggle_skip_complete_peers && !old.woof_wire_stats);
+        assert!(!old.waggle_skip_covering_peers);
         assert_eq!(old.announce_mode().unwrap(), AnnounceMode::All);
         assert_eq!(old.quic_idle_timeout_ms, 0);
         let mode = |extra: serde_json::Value| {

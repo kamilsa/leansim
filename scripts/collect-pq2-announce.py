@@ -84,6 +84,8 @@ def sent_per_bucket(pcap, ip):
 def label(settings):
     arm = "WOOF" if settings.get("waggle_push_window_ms", 250) > 0 else "A&P"
     rule = "skip" if settings.get("waggle_skip_complete_peers") else "no-skip"
+    if settings.get("waggle_skip_covering_peers"):
+        rule = "cover" if rule == "no-skip" else "cover+skip"
     if settings.get("waggle_announce_mode", "all") != "all":
         rule = f'{settings["waggle_announce_mode"]}-{settings["waggle_announce_peers"]}' + (
             "+skip" if rule == "skip" else "")
