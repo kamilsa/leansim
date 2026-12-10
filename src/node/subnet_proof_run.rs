@@ -114,7 +114,7 @@ pub struct Settings {
     /// WOOF only: which peers an announcement round goes to.
     #[serde(default)]
     waggle_announce_mode: AnnounceSetting,
-    /// WOOF only: peers per announcement round in the `random` and `stale` modes.
+    /// WOOF only: peers per announcement round in the `stale` mode.
     #[serde(default)]
     waggle_announce_peers: usize,
     /// QUIC idle timeout in ms (0: libp2p-quic's default, 10 s).
@@ -128,7 +128,6 @@ pub struct Settings {
 enum AnnounceSetting {
     #[default]
     All,
-    Random,
     Stale,
 }
 
@@ -138,7 +137,6 @@ impl Settings {
         match self.waggle_announce_mode {
             AnnounceSetting::All => Ok(AnnounceMode::All),
             _ if n == 0 => anyhow::bail!("waggle_announce_peers must be at least 1"),
-            AnnounceSetting::Random => Ok(AnnounceMode::Random(n)),
             AnnounceSetting::Stale => Ok(AnnounceMode::Stale(n)),
         }
     }
@@ -1078,16 +1076,15 @@ mod tests {
             serde_json::from_value::<Settings>(value).unwrap().announce_mode()
         };
         assert_eq!(
-            mode(serde_json::json!({"waggle_announce_mode": "random", "waggle_announce_peers": 6}))
-                .unwrap(),
-            AnnounceMode::Random(6)
-        );
-        assert_eq!(
             mode(serde_json::json!({"waggle_announce_mode": "stale", "waggle_announce_peers": 6}))
                 .unwrap(),
             AnnounceMode::Stale(6)
         );
         assert!(mode(serde_json::json!({"waggle_announce_mode": "stale"})).is_err());
+        let random: Result<Settings, _> = serde_json::from_value(serde_json::json!({
+            "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 64, "producers": [key(0, 7)], "waggle_announce_mode": "random"}));
+        assert!(random.is_err());
         assert_eq!(
             (
                 old.waggle_object_id_bytes,

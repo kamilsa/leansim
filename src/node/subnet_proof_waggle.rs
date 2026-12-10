@@ -205,9 +205,6 @@ pub(crate) enum AnnounceMode {
     /// After `have` changed, every peer that has not been told the current `have`.
     #[default]
     All,
-    /// Every round, this many random peers, whether or not `have` changed. Rounds start
-    /// with the first chunk held and stop once every peer is known to hold every chunk.
-    Random(usize),
     /// Every round, at most this many peers not yet told the current `have`, taken in
     /// turn from a random first peer per proof; rounds stop once every peer has been told.
     Stale(usize),
@@ -548,32 +545,8 @@ impl Proof {
                     }
                 }
             }
-            AnnounceMode::Random(n) => self.announce_random(senders, now, n, rng),
             AnnounceMode::Stale(n) => self.announce_stale(senders, now, n, rng),
         }
-    }
-
-    fn announce_random(&mut self, senders: &Senders, now: Instant, n: usize, rng: &mut StdRng) {
-        let count = self.slots.len();
-        let done = senders
-            .keys()
-            .all(|p| self.peers.get(p).is_some_and(|s| s.known().all(count)));
-        if self.received == 0 || done {
-            return;
-        }
-        let chosen: Vec<PeerId> = senders
-            .keys()
-            .copied()
-            .collect::<Vec<_>>()
-            .choose_multiple(rng, n)
-            .copied()
-            .collect();
-        for peer in chosen {
-            // Told again even if nothing changed. A full queue just misses this round.
-            self.peers.entry(peer).or_default().announced = None;
-            self.send(peer, &senders[&peer], None, None);
-        }
-        self.announce_at = Some(now + ANNOUNCE_INTERVAL);
     }
 
     fn announce_stale(&mut self, senders: &Senders, now: Instant, n: usize, rng: &mut StdRng) {
@@ -1892,34 +1865,6 @@ mod tests {
                 got
             })
             .collect()
-    }
-
-    #[test]
-    fn random_announcing_tells_n_peers_each_round_until_every_peer_is_complete() {
-        let wire = WireOptions {
-            announce: AnnounceMode::Random(2),
-            stats: true,
-            ..WireOptions::default()
-        };
-        let peers: Vec<PeerId> = (0..5).map(|_| PeerId::random()).collect();
-        let (mut proof, senders, receivers, _) = relay_with(wire, &peers);
-        let mut rng = StdRng::seed_from_u64(1);
-        let now = Instant::now();
-        // Nothing changes between rounds, yet each round tells 2 peers again.
-        for round in 1..=3 {
-            proof.announce(&senders, now, &mut rng);
-            assert_eq!(announced_to(&receivers).iter().filter(|&&t| t).count(), 2);
-            assert_eq!(proof.stats.announcements, 2 * round);
-            assert_eq!(proof.announce_at, Some(now + ANNOUNCE_INTERVAL));
-        }
-        // Once every peer is known to hold every chunk, rounds stop.
-        let all = Bitmap::decode(&[0b1111], 4).unwrap();
-        for peer in &peers {
-            proof.peers.entry(*peer).or_default().has = Some(all);
-        }
-        proof.announce(&senders, now, &mut rng);
-        assert!(announced_to(&receivers).iter().all(|&t| !t));
-        assert_eq!(proof.announce_at, None);
     }
 
     #[test]

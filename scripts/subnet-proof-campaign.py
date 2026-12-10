@@ -579,12 +579,12 @@ def build_parser():
                         help="WOOF: omit an announcement to a peer known to hold every chunk (EIP-8529)")
     parser.add_argument("--waggle-push-skips-received", action="store_true",
                         help="WOOF: never push a chunk to a peer that sent it to us (as Lighthouse)")
-    parser.add_argument("--waggle-announce-mode", choices=("all", "random", "stale"), default="all",
+    parser.add_argument("--waggle-announce-mode", choices=("all", "stale"), default="all",
                         help="WOOF: each 50 ms round, announce to every peer told an older have (all), "
-                             "to --waggle-announce-peers random peers even without a change (random), or to "
-                             "at most that many peers told an older have, in turn (stale)")
+                             "or to at most --waggle-announce-peers peers told an older have, in turn from a "
+                             "random first peer per proof (stale)")
     parser.add_argument("--waggle-announce-peers", type=int, default=0,
-                        help="WOOF: peers per announcement round in the random and stale modes")
+                        help="WOOF: peers per announcement round in the stale mode")
     parser.add_argument("--quic-idle-timeout-ms", type=int, default=0,
                         help="QUIC idle timeout (libp2p-quic's default, 10 s, when 0)")
     parser.add_argument("--woof-wire-stats", action="store_true",
@@ -634,7 +634,7 @@ def main():
         parser.error("invalid WOOF wire options")
     if (args.waggle_announce_mode == "all") != (args.waggle_announce_peers == 0) or not (
             0 <= args.quic_idle_timeout_ms < 2**32):
-        parser.error("--waggle-announce-peers goes with --waggle-announce-mode random or stale")
+        parser.error("--waggle-announce-peers goes with --waggle-announce-mode stale")
     if not (1 <= min(args.copies) and 1 <= args.chunks <= 256 and args.chunks & (args.chunks - 1) == 0
             and 1 <= args.proof_bytes <= 2 * 1024 * 1024 - 1024 and 0 <= args.stagger_ms
             and 0 <= args.aggregator_delay_ms
