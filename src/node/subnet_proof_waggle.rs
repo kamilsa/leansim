@@ -60,6 +60,16 @@ impl Bitmap {
         self.0.iter().zip(other.0).all(|(a, b)| a & b == b)
     }
 
+    fn union(mut self, other: Self) -> Self {
+        self.0.iter_mut().zip(other.0).for_each(|(a, b)| *a |= b);
+        self
+    }
+
+    /// Whether every one of the first `count` bits is set.
+    fn all(self, count: usize) -> bool {
+        (0..count).all(|i| self.get(i))
+    }
+
     fn decode(bytes: &[u8], count: usize) -> Option<Self> {
         if bytes.len() != count.div_ceil(8) {
             return None;
@@ -89,11 +99,22 @@ struct PeerProof {
     pushes: usize,
     /// The peer sent us a valid chunk, so it holds the signed root.
     received_from: bool,
+    /// The valid chunks the peer sent us.
+    received: Bitmap,
     /// A chunk with the signature is queued to the peer on its current stream.
     signature_sent: bool,
 }
 
 impl PeerProof {
+    /// The chunks the peer is known to hold: it announced them, we sent them to it, or it
+    /// sent them to us (Lighthouse's `known_chunks`, EIP-8529's per-peer knowledge).
+    fn known(&self) -> Bitmap {
+        self.has
+            .unwrap_or_default()
+            .union(self.sent)
+            .union(self.received)
+    }
+
     /// A peer that holds, sent or was sent a valid chunk has verified the root signature
     /// and keeps it for the life of the proof.
     fn needs_signature(&self) -> bool {
@@ -104,28 +125,128 @@ impl PeerProof {
 }
 
 /// The chunk with its Merkle path, followed by the root signature if the peer needs it.
+#[cfg(test)]
 fn encode_chunk(piece: &[u8], signature: Option<&[u8]>) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(piece.len() + signature.map_or(0, <[u8]>::len));
+    encode_chunk_padded(piece, signature, 0)
+}
+
+/// As `encode_chunk`, with `padding` zero bytes after the signature, so that the header
+/// has the size of another client's: the rest of a header (the aggregate, the aggregator
+/// index, the root) is not modelled.
+fn encode_chunk_padded(piece: &[u8], signature: Option<&[u8]>, padding: usize) -> Vec<u8> {
+    let header = signature.map_or(0, |s| s.len() + padding);
+    let mut bytes = Vec::with_capacity(piece.len() + header);
     bytes.extend_from_slice(piece);
-    bytes.extend_from_slice(signature.unwrap_or_default());
+    if let Some(signature) = signature {
+        bytes.extend_from_slice(signature);
+        bytes.resize(piece.len() + header, 0);
+    }
     bytes
 }
 
 /// Splits a chunk message into the piece, its encoding and the signature, which is
-/// either absent or of the full size.
-fn decode_chunk(encoded: &[u8]) -> Option<(Piece, &[u8], &[u8])> {
+/// either absent or of the full size, followed by `padding` zero bytes.
+fn decode_chunk(encoded: &[u8], padding: usize) -> Option<(Piece, &[u8], &[u8])> {
     let mut signature = encoded;
     let piece = codec()
         .allow_trailing_bytes()
         .deserialize_from(&mut signature)
         .ok()?;
-    (signature.is_empty() || signature.len() == COMMITMENT_SIGNATURE_BYTES).then(|| {
-        (
-            piece,
-            &encoded[..encoded.len() - signature.len()],
-            signature,
-        )
-    })
+    let body = &encoded[..encoded.len() - signature.len()];
+    if signature.is_empty() {
+        return Some((piece, body, signature));
+    }
+    (signature.len() == COMMITMENT_SIGNATURE_BYTES + padding
+        && signature[COMMITMENT_SIGNATURE_BYTES..]
+            .iter()
+            .all(|&b| b == 0))
+    .then(|| (piece, body, &signature[..COMMITMENT_SIGNATURE_BYTES]))
+}
+
+/// The bytes of an unsigned LEB128 varint holding `value`.
+fn varint_len(value: usize) -> usize {
+    (usize::BITS - value.max(1).leading_zeros()).div_ceil(7) as usize
+}
+
+/// One protobuf `bytes` field of `len` bytes: tag, length and the bytes.
+fn field_len(len: usize) -> usize {
+    1 + varint_len(len) + len
+}
+
+/// The bytes Waggle writes for an `ObjectPieces` message: the protobuf message and its
+/// varint length prefix.
+fn message_len(object_id: usize, metadata: Option<usize>, pieces: Option<usize>) -> usize {
+    let body = field_len(object_id) + metadata.map_or(0, field_len) + pieces.map_or(0, field_len);
+    varint_len(body) + body
+}
+
+/// How a host's WOOF messages are built and which optional rules it follows. The default
+/// is the behaviour of runs that predate these options.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WireOptions {
+    /// Object ids are padded with zero bytes to this length; 0 leaves them unpadded.
+    pub(crate) object_id_bytes: usize,
+    /// Zero bytes after the root signature, so a header has another client's size.
+    pub(crate) header_padding: usize,
+    /// EIP-8529 (1a7fbdc): omit an announcement to a peer known to hold every chunk.
+    pub(crate) skip_complete_peers: bool,
+    /// Push a chunk only to peers not known to hold it, counting the chunks they sent us,
+    /// as Lighthouse does; otherwise a relay may push a chunk back to the peer it came from.
+    pub(crate) push_skips_received: bool,
+    /// Count messages and bytes by type, per proof and per `SERIES_BUCKET`.
+    pub(crate) stats: bool,
+}
+
+/// Width of the time buckets of the per-type byte series.
+pub(crate) const SERIES_BUCKET: Duration = Duration::from_millis(100);
+/// Byte series by message type, in this order.
+pub(crate) const SERIES_KINDS: [&str; 5] = ["announcement", "request", "push", "serve", "header"];
+
+/// A host's WOOF messages by type, as encoded on the Waggle stream. A chunk message's
+/// bytes are split: the header (signature and padding) counts as `header_bytes`, an
+/// announcement it carries as `piggybacked_announcement_bytes`, the rest as a pushed or a
+/// served chunk.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct WireStats {
+    pub(crate) announcements: u64,
+    pub(crate) announcement_bytes: u64,
+    /// Announcements omitted because the peer was known to hold every chunk.
+    pub(crate) announcements_skipped: u64,
+    pub(crate) piggybacked_announcements: u64,
+    pub(crate) piggybacked_announcement_bytes: u64,
+    pub(crate) requests: u64,
+    pub(crate) request_bytes: u64,
+    pub(crate) pushed_chunks: u64,
+    pub(crate) pushed_chunk_bytes: u64,
+    pub(crate) served_chunks: u64,
+    pub(crate) served_chunk_bytes: u64,
+    pub(crate) headers: u64,
+    pub(crate) header_bytes: u64,
+}
+
+impl WireStats {
+    fn add(&mut self, other: &Self) {
+        self.announcements += other.announcements;
+        self.announcement_bytes += other.announcement_bytes;
+        self.announcements_skipped += other.announcements_skipped;
+        self.piggybacked_announcements += other.piggybacked_announcements;
+        self.piggybacked_announcement_bytes += other.piggybacked_announcement_bytes;
+        self.requests += other.requests;
+        self.request_bytes += other.request_bytes;
+        self.pushed_chunks += other.pushed_chunks;
+        self.pushed_chunk_bytes += other.pushed_chunk_bytes;
+        self.served_chunks += other.served_chunks;
+        self.served_chunk_bytes += other.served_chunk_bytes;
+        self.headers += other.headers;
+        self.header_bytes += other.header_bytes;
+    }
+}
+
+/// Why a chunk is sent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChunkKind {
+    Push,
+    Serve,
 }
 
 struct Slot {
@@ -187,6 +308,12 @@ struct Proof {
     peers: BTreeMap<PeerId, PeerProof>,
     announce_at: Option<Instant>,
     pull_at: Option<Instant>,
+    wire: WireOptions,
+    /// Start of the per-type byte series.
+    origin: Instant,
+    stats: WireStats,
+    /// Bytes by `SERIES_KINDS` per `SERIES_BUCKET` since `origin`.
+    series: BTreeMap<u64, [u64; 5]>,
 }
 
 type Senders = BTreeMap<PeerId, PieceSender>;
@@ -230,6 +357,10 @@ impl Proof {
             peers: BTreeMap::new(),
             announce_at: Some(now),
             pull_at: None,
+            wire: WireOptions::default(),
+            origin: now,
+            stats: WireStats::default(),
+            series: BTreeMap::new(),
         }
     }
 
@@ -251,14 +382,37 @@ impl Proof {
         chunk: Option<usize>,
         request: Option<usize>,
     ) -> bool {
+        self.send_chunk(peer, sender, chunk.map(|i| (i, ChunkKind::Push)), request)
+    }
+
+    fn send_chunk(
+        &mut self,
+        peer: PeerId,
+        sender: &PieceSender,
+        chunk: Option<(usize, ChunkKind)>,
+        request: Option<usize>,
+    ) -> bool {
+        let count = self.slots.len();
         let state = self.peers.entry(peer).or_default();
         // An empty inventory says nothing: every peer on the topic is assumed to want the proof.
-        let announce = state.announced.unwrap_or_default() != self.have || request.is_some();
+        let mut announce = state.announced.unwrap_or_default() != self.have || request.is_some();
+        // EIP-8529: a peer known to hold every chunk has nothing to request or push. It is
+        // counted as told, so that each omitted announcement is counted once.
+        let skipped = announce
+            && request.is_none()
+            && self.wire.skip_complete_peers
+            && state.known().all(count);
+        if skipped {
+            announce = false;
+            state.announced = Some(self.have);
+            self.stats.announcements_skipped += 1;
+        }
+        let (chunk, kind) = (chunk.map(|(i, _)| i), chunk.map(|(_, kind)| kind));
         if !announce && chunk.is_none() {
             return true;
         }
         let metadata = announce.then(|| {
-            let n = self.slots.len().div_ceil(8);
+            let n = count.div_ceil(8);
             let mut metadata = Vec::with_capacity(n * 2);
             let mut requests = Bitmap::default();
             if let Some(index) = request {
@@ -270,11 +424,17 @@ impl Proof {
         });
         let sign = chunk.is_some() && state.needs_signature();
         let pieces = chunk.map(|i| {
-            encode_chunk(
+            encode_chunk_padded(
                 self.slots[i].piece.as_ref().expect("held piece"),
                 sign.then(|| self.commitment.signature().expect("held chunks are signed")),
+                self.wire.header_padding,
             )
         });
+        let sizes = (
+            self.object_id.len(),
+            metadata.as_ref().map(Vec::len),
+            pieces.as_ref().map(Vec::len),
+        );
         if sender
             .try_send(ObjectPieces {
                 object_id: self.object_id.clone(),
@@ -293,7 +453,70 @@ impl Proof {
         if announce {
             state.announced = Some(self.have);
         }
+        if self.wire.stats {
+            let header = if sign {
+                COMMITMENT_SIGNATURE_BYTES + self.wire.header_padding
+            } else {
+                0
+            };
+            self.record(sizes, request.is_some(), kind, header);
+        }
         true
+    }
+
+    /// Counts a sent message of the given field sizes by type.
+    fn record(
+        &mut self,
+        (object_id, metadata, pieces): (usize, Option<usize>, Option<usize>),
+        request: bool,
+        kind: Option<ChunkKind>,
+        header: usize,
+    ) {
+        let total = message_len(object_id, metadata, pieces) as u64;
+        let mut bytes = [0u64; 5];
+        let stats = &mut self.stats;
+        match kind {
+            None if request => {
+                stats.requests += 1;
+                stats.request_bytes += total;
+                bytes[1] = total;
+            }
+            None => {
+                stats.announcements += 1;
+                stats.announcement_bytes += total;
+                bytes[0] = total;
+            }
+            Some(kind) => {
+                let piggyback = metadata.map_or(0, field_len) as u64;
+                let header = header as u64;
+                let chunk = total - piggyback - header;
+                if metadata.is_some() {
+                    stats.piggybacked_announcements += 1;
+                    stats.piggybacked_announcement_bytes += piggyback;
+                }
+                if header > 0 {
+                    stats.headers += 1;
+                    stats.header_bytes += header;
+                }
+                bytes[0] = piggyback;
+                bytes[4] = header;
+                if kind == ChunkKind::Push {
+                    stats.pushed_chunks += 1;
+                    stats.pushed_chunk_bytes += chunk;
+                    bytes[2] = chunk;
+                } else {
+                    stats.served_chunks += 1;
+                    stats.served_chunk_bytes += chunk;
+                    bytes[3] = chunk;
+                }
+            }
+        }
+        let bucket = (Instant::now()
+            .saturating_duration_since(self.origin)
+            .as_millis()
+            / SERIES_BUCKET.as_millis()) as u64;
+        let slot = self.series.entry(bucket).or_default();
+        slot.iter_mut().zip(bytes).for_each(|(sum, b)| *sum += b);
     }
 
     fn announce(&mut self, senders: &Senders, now: Instant) {
@@ -346,6 +569,7 @@ impl Proof {
                         state.pushes < per_peer
                             && !state.sent.get(i)
                             && !state.has.unwrap_or_default().get(i)
+                            && !(self.wire.push_skips_received && state.received.get(i))
                             && !s.is_full()
                             && !s.is_closed()
                     })
@@ -455,7 +679,8 @@ impl Proof {
         let mut complete = false;
         let mut added = None;
         if let Some(encoded) = msg.pieces {
-            let Some((piece, body, signature)) = decode_chunk(&encoded) else {
+            let Some((piece, body, signature)) = decode_chunk(&encoded, self.wire.header_padding)
+            else {
                 return false;
             };
             if piece.key != self.key || piece.index >= count {
@@ -485,7 +710,9 @@ impl Proof {
                 self.nudge_pull(now);
             }
             // A peer that sends a valid chunk holds the signed root.
-            self.peers.entry(peer).or_default().received_from = true;
+            let state = self.peers.entry(peer).or_default();
+            state.received_from = true;
+            state.received.set(index);
         }
         if let Some(metadata) = msg.metadata {
             let n = count.div_ceil(8);
@@ -507,7 +734,12 @@ impl Proof {
                                     && self.have.get(i)
                                     && !self.peers[&peer].sent.get(i)
                                 {
-                                    if !self.send(peer, sender, Some(i), None) {
+                                    if !self.send_chunk(
+                                        peer,
+                                        sender,
+                                        Some((i, ChunkKind::Serve)),
+                                        None,
+                                    ) {
                                         break;
                                     }
                                     self.slots[i].replies += 1;
@@ -548,6 +780,9 @@ pub(crate) struct ProofWaggle {
     request_delay: Duration,
     /// This host holds proofs back: it advertises and requests pieces but sends none.
     withhold: bool,
+    wire: WireOptions,
+    /// Start of the per-type byte series.
+    origin: Instant,
     rng: StdRng,
     keypair: Keypair,
     /// Proofs this host accepts, with the key that must sign each commitment.
@@ -577,6 +812,8 @@ impl ProofWaggle {
             ordered_pushes: false,
             request_delay: DEFAULT_REQUEST_DELAY,
             withhold: false,
+            wire: WireOptions::default(),
+            origin: Instant::now(),
             topic,
             rng: StdRng::seed_from_u64(seed ^ u64::from(node_id)),
             keypair: node_keypair(node_id),
@@ -632,6 +869,41 @@ impl ProofWaggle {
         self
     }
 
+    /// Builds messages and follows the optional rules as `wire` says; the byte series
+    /// starts at `origin`.
+    pub(crate) fn with_wire(mut self, wire: WireOptions, origin: Instant) -> Self {
+        self.wire = wire;
+        self.origin = origin;
+        self
+    }
+
+    /// The object id of `key` on the wire.
+    fn object_id(&self, key: ProofKey) -> Vec<u8> {
+        let mut id = codec().serialize(&key).expect("proof key encodes");
+        if self.wire.object_id_bytes > id.len() {
+            id.resize(self.wire.object_id_bytes, 0);
+        }
+        id
+    }
+
+    /// The proof an object id names; padded ids must have the padded length and zeros.
+    fn decode_object_id(&self, id: &[u8]) -> Option<ProofKey> {
+        let key = codec()
+            .serialize(&ProofKey {
+                subnet: 0,
+                producer: 0,
+            })
+            .ok()?
+            .len();
+        if self.wire.object_id_bytes > key {
+            if id.len() != self.wire.object_id_bytes || id[key..].iter().any(|&b| b != 0) {
+                return None;
+            }
+            return codec().deserialize(&id[..key]).ok();
+        }
+        codec().deserialize(id).ok()
+    }
+
     /// Whether `key` is the unfinished proof of its committee that this host heard of first.
     fn is_turn(&self, key: ProofKey) -> bool {
         let Some(proof) = self.proofs.get(&key) else {
@@ -671,6 +943,7 @@ impl ProofWaggle {
         let producer_key = self.roster.get(&key)?;
         let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
         let (window, delay, withhold) = (self.push_window, self.request_delay, self.withhold);
+        let (wire, origin, object_id) = (self.wire, self.origin, self.object_id(key));
         Some(self.proofs.entry(key).or_insert_with(|| {
             let mut proof = Proof::new(
                 key,
@@ -683,6 +956,9 @@ impl ProofWaggle {
             );
             proof.request_delay = delay;
             proof.withhold = withhold;
+            proof.wire = wire;
+            proof.origin = origin;
+            proof.object_id = object_id;
             proof
         }))
     }
@@ -834,7 +1110,7 @@ impl ProofWaggle {
                 {
                     return None;
                 }
-                let key = codec().deserialize::<ProofKey>(&pieces.object_id).ok()?;
+                let key = self.decode_object_id(&pieces.object_id)?;
                 self.proof(key)?;
                 let relay_pushes = !self.ordered_pushes || self.is_turn(key);
                 let proof = self.proofs.get_mut(&key).expect("just created");
@@ -916,6 +1192,37 @@ impl ProofWaggle {
             .flat_map(|proof| &proof.slots)
             .filter(|slot| slot.requested.is_some())
             .count()
+    }
+
+    /// Messages and bytes by type over the proofs `keep` selects.
+    pub(super) fn wire_stats(&self, keep: impl Fn(ProofKey) -> bool) -> WireStats {
+        let mut stats = WireStats::default();
+        for proof in self.proofs.values().filter(|p| keep(p.key)) {
+            stats.add(&proof.stats);
+        }
+        stats
+    }
+
+    /// Bytes per `SERIES_BUCKET` by `SERIES_KINDS`, from the series origin to the last
+    /// bucket with traffic.
+    pub(super) fn wire_series(&self) -> BTreeMap<&'static str, Vec<u64>> {
+        let mut total: BTreeMap<u64, [u64; 5]> = BTreeMap::new();
+        for (&bucket, bytes) in self.proofs.values().flat_map(|p| &p.series) {
+            let slot = total.entry(bucket).or_default();
+            slot.iter_mut().zip(bytes).for_each(|(sum, b)| *sum += b);
+        }
+        let len = total.keys().next_back().map_or(0, |last| last + 1) as usize;
+        SERIES_KINDS
+            .iter()
+            .enumerate()
+            .map(|(kind, &name)| {
+                let mut values = vec![0; len];
+                for (&bucket, bytes) in &total {
+                    values[bucket as usize] = bytes[kind];
+                }
+                (name, values)
+            })
+            .collect()
     }
 }
 
@@ -1376,5 +1683,254 @@ mod tests {
         assert!(Bitmap::decode(&[3], 2)
             .unwrap()
             .includes(Bitmap::decode(&[1], 2).unwrap()));
+    }
+
+    /// A relay of a 4-chunk proof that holds chunks 0 and 1, received from `from`, with the
+    /// given wire options and one open stream to each of `peers`.
+    fn relay_with(
+        wire: WireOptions,
+        peers: &[PeerId],
+    ) -> (
+        Proof,
+        Senders,
+        Vec<async_channel::Receiver<ObjectPieces>>,
+        PeerId,
+    ) {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (root, chunks) = pieces(key, &[7; 64], 4);
+        let now = Instant::now();
+        let mut proof = Proof::new(
+            key,
+            node_keypair(2).public(),
+            4,
+            now,
+            false,
+            DEFAULT_FANOUT,
+            Duration::ZERO,
+        );
+        let mut senders = Senders::new();
+        let mut receivers = Vec::new();
+        for &peer in peers {
+            let (tx, rx) = async_channel::bounded(1024);
+            senders.insert(peer, tx);
+            receivers.push(rx);
+        }
+        let from = PeerId::random();
+        let mut rng = StdRng::seed_from_u64(9);
+        proof.receive(
+            from,
+            chunk(Some(2), root, &chunks[0]),
+            &senders,
+            64,
+            now,
+            &mut rng,
+        );
+        proof.receive(
+            from,
+            chunk(None, root, &chunks[1]),
+            &senders,
+            64,
+            now,
+            &mut rng,
+        );
+        // Set after the chunks arrived: they were sent without the padding.
+        proof.wire = wire;
+        (proof, senders, receivers, from)
+    }
+
+    #[test]
+    fn an_announcement_is_omitted_only_to_a_peer_known_to_hold_every_chunk() {
+        let all = Bitmap::decode(&[0b1111], 4).unwrap();
+        let same = Bitmap::decode(&[0b0011], 4).unwrap();
+        for skip in [false, true] {
+            let wire = WireOptions {
+                skip_complete_peers: skip,
+                stats: true,
+                ..WireOptions::default()
+            };
+            let peers: Vec<PeerId> = (0..4).map(|_| PeerId::random()).collect();
+            let (mut proof, senders, receivers, _) = relay_with(wire, &peers);
+            // Peer 0 announced every chunk; peer 1 announced only the chunks we hold, so it
+            // still pushes to us; peer 2 holds every chunk by what it sent us and what we
+            // sent it; peer 3 told us nothing.
+            proof.peers.entry(peers[0]).or_default().has = Some(all);
+            proof.peers.entry(peers[1]).or_default().has = Some(same);
+            let state = proof.peers.entry(peers[2]).or_default();
+            state.received = Bitmap::decode(&[0b0101], 4).unwrap();
+            state.sent = Bitmap::decode(&[0b1010], 4).unwrap();
+            proof.peers.entry(peers[3]).or_default();
+            proof.announce(&senders, Instant::now());
+            let announced: Vec<bool> = receivers
+                .iter()
+                .map(|rx| {
+                    let mut got = false;
+                    while let Ok(message) = rx.try_recv() {
+                        got |= message.pieces.is_none() && message.metadata.is_some();
+                    }
+                    got
+                })
+                .collect();
+            assert_eq!(announced, vec![!skip, true, !skip, true], "skip {skip}");
+            assert_eq!(proof.stats.announcements_skipped, if skip { 2 } else { 0 });
+            assert_eq!(proof.stats.announcements, if skip { 2 } else { 4 });
+            // Nothing changed since: a second round tells, and skips, nobody.
+            proof.announce(&senders, Instant::now());
+            assert_eq!(proof.stats.announcements_skipped, if skip { 2 } else { 0 });
+            assert!(receivers.iter().all(async_channel::Receiver::is_empty));
+        }
+    }
+
+    #[test]
+    fn a_request_goes_out_even_to_a_peer_known_to_hold_every_chunk() {
+        let wire = WireOptions {
+            skip_complete_peers: true,
+            stats: true,
+            ..WireOptions::default()
+        };
+        let peer = PeerId::random();
+        let (mut proof, senders, receivers, _) = relay_with(wire, &[peer]);
+        proof.peers.entry(peer).or_default().has = Some(Bitmap::decode(&[0b1111], 4).unwrap());
+        proof.pull(
+            &senders,
+            Instant::now(),
+            Duration::from_secs(1),
+            &mut StdRng::seed_from_u64(1),
+        );
+        let message = receivers[0].try_recv().unwrap();
+        assert_eq!(message.metadata.unwrap()[1].count_ones(), 1);
+        assert_eq!(
+            (proof.stats.requests, proof.stats.announcements_skipped),
+            (1, 0)
+        );
+    }
+
+    #[test]
+    fn a_relay_pushes_a_chunk_back_to_its_sender_only_without_the_lighthouse_rule() {
+        for skips in [false, true] {
+            let wire = WireOptions {
+                push_skips_received: skips,
+                ..WireOptions::default()
+            };
+            // The sender is the only peer: without the rule it is pushed its own chunks.
+            let key = ProofKey {
+                subnet: 1,
+                producer: 2,
+            };
+            let (root, chunks) = pieces(key, &[7; 64], 4);
+            let now = Instant::now();
+            let mut proof = Proof::new(
+                key,
+                node_keypair(2).public(),
+                4,
+                now,
+                false,
+                DEFAULT_FANOUT,
+                DEFAULT_PUSH_WINDOW,
+            );
+            proof.wire = wire;
+            let from = PeerId::random();
+            let (tx, _rx) = async_channel::bounded(1024);
+            let senders = BTreeMap::from([(from, tx)]);
+            let mut rng = StdRng::seed_from_u64(9);
+            proof.receive(
+                from,
+                chunk(Some(2), root, &chunks[0]),
+                &senders,
+                64,
+                now,
+                &mut rng,
+            );
+            assert_eq!(proof.slots[0].pushes, u8::from(!skips), "skips {skips}");
+        }
+    }
+
+    #[test]
+    fn wire_stats_split_messages_by_type_and_size() {
+        // Object id 8, metadata 2: (1 + 1 + 8) + (1 + 1 + 2) = 14 bytes, and 1 of length.
+        assert_eq!(message_len(8, Some(2), None), 15);
+        // A 300-byte field needs a 2-byte length; the message is then 2 + 2 + 300 + 10.
+        assert_eq!(message_len(8, None, Some(300)), 2 + 1 + 2 + 300 + 10);
+        let wire = WireOptions {
+            object_id_bytes: 48,
+            header_padding: 207,
+            stats: true,
+            ..WireOptions::default()
+        };
+        let peer = PeerId::random();
+        let (mut proof, senders, receivers, _) = relay_with(wire, &[peer]);
+        proof.object_id.resize(48, 0);
+        // A request from the peer for chunk 0 is served with the header.
+        let mut asks = request(proof.key, 0);
+        asks.object_id.resize(48, 0);
+        proof.receive(
+            peer,
+            asks,
+            &senders,
+            64,
+            Instant::now(),
+            &mut StdRng::seed_from_u64(1),
+        );
+        let served = receivers[0].try_recv().unwrap();
+        let header = COMMITMENT_SIGNATURE_BYTES + 207;
+        let total = message_len(
+            48,
+            served.metadata.as_ref().map(Vec::len),
+            served.pieces.as_ref().map(Vec::len),
+        );
+        let stats = &proof.stats;
+        assert_eq!(
+            (stats.served_chunks, stats.headers, stats.header_bytes),
+            (1, 1, header as u64)
+        );
+        assert_eq!(
+            stats.piggybacked_announcements,
+            u64::from(served.metadata.is_some())
+        );
+        assert_eq!(
+            stats.served_chunk_bytes + stats.header_bytes + stats.piggybacked_announcement_bytes,
+            total as u64
+        );
+        // The series holds the same bytes.
+        let series: u64 = proof.series.values().flatten().sum();
+        assert_eq!(series, total as u64);
+    }
+
+    #[test]
+    fn padded_ids_and_headers_are_read_back() {
+        let key = ProofKey {
+            subnet: 5,
+            producer: 2,
+        };
+        let wire = WireOptions {
+            object_id_bytes: 48,
+            header_padding: 207,
+            ..WireOptions::default()
+        };
+        let waggle =
+            ProofWaggle::new(9, 1, 4, 64, b"t".to_vec(), [key]).with_wire(wire, Instant::now());
+        let id = waggle.object_id(key);
+        assert_eq!(id.len(), 48);
+        assert_eq!(waggle.decode_object_id(&id), Some(key));
+        assert_eq!(waggle.decode_object_id(&id[..8]), None);
+        let mut bad = id.clone();
+        bad[47] = 1;
+        assert_eq!(waggle.decode_object_id(&bad), None);
+        // Unpadded hosts read only unpadded ids, as before.
+        let plain = ProofWaggle::new(9, 1, 4, 64, b"t".to_vec(), [key]);
+        assert_eq!(plain.decode_object_id(&id[..8]), Some(key));
+        assert_eq!(plain.decode_object_id(&id), None);
+        // A padded header decodes to the signature; a wrong padding length does not.
+        let (root, chunks) = pieces(key, &[7; 64], 4);
+        let signature = sign_commitment(&node_keypair(2), key, root).unwrap();
+        let body = codec().serialize(&chunks[0]).unwrap();
+        let encoded = encode_chunk_padded(&body, Some(&signature), 207);
+        assert_eq!(encoded.len(), body.len() + 2400 + 207);
+        let (_, decoded_body, decoded) = decode_chunk(&encoded, 207).unwrap();
+        assert_eq!((decoded_body, decoded), (&body[..], &signature[..]));
+        assert!(decode_chunk(&encoded, 0).is_none());
+        assert_eq!(encode_chunk_padded(&body, None, 207), body);
     }
 }

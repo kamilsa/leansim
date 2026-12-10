@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
 use super::subnet_proof_waggle::{
-    ProofWaggle, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DEFAULT_REQUEST_DELAY, DRIVE_INTERVAL,
+    ProofWaggle, WireOptions, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DEFAULT_REQUEST_DELAY,
+    DRIVE_INTERVAL, SERIES_BUCKET,
 };
 use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
 use super::subnet_proofs::{
@@ -87,6 +88,29 @@ pub struct Settings {
     crashing: Vec<u32>,
     #[serde(default)]
     crash_ms: u64,
+    /// Producers per round, when they change from round to round; empty means
+    /// `producers` in every round.
+    #[serde(default)]
+    round_producers: Vec<Vec<ProofKey>>,
+    /// WOOF only: object ids padded with zeros to this length (0: unpadded, 8 bytes).
+    #[serde(default)]
+    waggle_object_id_bytes: usize,
+    /// WOOF only: bytes of the header a chunk carries to a peer that may lack it, at
+    /// least the root signature's (0: the signature alone).
+    #[serde(default)]
+    waggle_header_bytes: usize,
+    /// WOOF only: messages queued per peer stream (0: Waggle's default).
+    #[serde(default)]
+    waggle_send_queue: usize,
+    /// WOOF only: omit an announcement to a peer known to hold every chunk (EIP-8529).
+    #[serde(default)]
+    waggle_skip_complete_peers: bool,
+    /// WOOF only: never push a chunk to a peer that sent it to us.
+    #[serde(default)]
+    waggle_push_skips_received: bool,
+    /// WOOF only: log messages and bytes by type per round, and a byte series.
+    #[serde(default)]
+    woof_wire_stats: bool,
 }
 
 fn default_fanout() -> u8 {
@@ -115,20 +139,31 @@ impl Settings {
 
     /// Position of each producer within its subnet, in roster order.
     fn positions(&self) -> Vec<u64> {
-        let mut seen: BTreeMap<u32, u64> = BTreeMap::new();
-        self.producers
-            .iter()
-            .map(|p| {
-                let next = seen.entry(p.subnet).or_default();
-                *next += 1;
-                *next - 1
-            })
-            .collect()
+        positions(&self.producers)
+    }
+
+    /// The producers of `round`.
+    fn producers_of(&self, round: u32) -> &[ProofKey] {
+        if self.round_producers.is_empty() {
+            &self.producers
+        } else {
+            &self.round_producers[round as usize]
+        }
+    }
+
+    /// The producers of every round, each once per round.
+    fn all_producers(&self) -> impl Iterator<Item = &ProofKey> {
+        (0..self.rounds).flat_map(|round| self.producers_of(round))
     }
 
     /// The latest release offset within a round: the last aggregator's delay plus jitter.
     fn latest_offset(&self) -> u64 {
-        self.positions().into_iter().max().unwrap_or(0) * self.aggregator_delay_ms
+        (0..self.rounds)
+            .flat_map(|round| positions(self.producers_of(round)))
+            .chain(self.positions())
+            .max()
+            .unwrap_or(0)
+            * self.aggregator_delay_ms
             + self.stagger_ms
     }
 
@@ -136,7 +171,7 @@ impl Settings {
     fn roster(&self) -> Vec<(u32, ProofKey)> {
         (0..self.rounds)
             .flat_map(|round| {
-                self.producers.iter().map(move |p| {
+                self.producers_of(round).iter().map(move |p| {
                     (
                         round,
                         ProofKey {
@@ -170,7 +205,7 @@ impl Settings {
             "only the Waggle arms have withholders"
         );
         ensure!(
-            self.producers.iter().all(|p| {
+            self.all_producers().all(|p| {
                 !self.withholders.contains(&p.producer) && !self.crashing.contains(&p.producer)
             }),
             "a producer cannot withhold or crash"
@@ -183,12 +218,29 @@ impl Settings {
     }
 }
 
-fn release_schedule(settings: &Settings, node_id: u32) -> BTreeSet<(u64, ProofKey)> {
-    let position: BTreeMap<ProofKey, u64> = settings
-        .producers
+/// Position of each producer within its subnet, in roster order.
+fn positions(producers: &[ProofKey]) -> Vec<u64> {
+    let mut seen: BTreeMap<u32, u64> = BTreeMap::new();
+    producers
         .iter()
-        .copied()
-        .zip(settings.positions())
+        .map(|p| {
+            let next = seen.entry(p.subnet).or_default();
+            *next += 1;
+            *next - 1
+        })
+        .collect()
+}
+
+fn release_schedule(settings: &Settings, node_id: u32) -> BTreeSet<(u64, ProofKey)> {
+    let position: Vec<BTreeMap<ProofKey, u64>> = (0..settings.rounds)
+        .map(|round| {
+            let producers = settings.producers_of(round);
+            producers
+                .iter()
+                .copied()
+                .zip(positions(producers))
+                .collect()
+        })
         .collect();
     settings
         .roster()
@@ -202,7 +254,7 @@ fn release_schedule(settings: &Settings, node_id: u32) -> BTreeSet<(u64, ProofKe
                 subnet: key.subnet % ROUND_SUBNETS,
                 producer: key.producer,
             };
-            let delay = position[&own] * settings.aggregator_delay_ms;
+            let delay = position[round as usize][&own] * settings.aggregator_delay_ms;
             (settings.round_start(round) + delay + stagger, key)
         })
         .collect()
@@ -495,11 +547,22 @@ pub fn run(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
         "WOOF must push each piece to at least one peer"
     );
     ensure!(
+        settings.round_producers.is_empty()
+            || settings.round_producers.len() == settings.rounds as usize,
+        "one producer list per round"
+    );
+    ensure!(
         settings.rounds >= 1
             && (settings.rounds == 1
                 || settings.slot_ms > settings.latest_offset() + settings.commitment_lead_ms)
-            && settings.producers.iter().all(|p| p.subnet < ROUND_SUBNETS),
+            && settings.producers.iter().all(|p| p.subnet < ROUND_SUBNETS)
+            && settings.all_producers().all(|p| p.subnet < ROUND_SUBNETS),
         "invalid proof rounds"
+    );
+    ensure!(
+        settings.waggle_header_bytes == 0
+            || settings.waggle_header_bytes >= COMMITMENT_SIGNATURE_BYTES,
+        "a header holds at least the root signature"
     );
     ensure!(
         settings
@@ -550,9 +613,17 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                     ),
             );
         }
+        let config = if settings.waggle_send_queue > 0 {
+            config.set_max_send_queue_limit(
+                std::num::NonZeroUsize::new(settings.waggle_send_queue).expect("nonzero"),
+            )
+        } else {
+            config
+        };
         waggle::behaviour::Behaviour::new(config.set_max_protobuf_size(
             experiment.aggregate_proof_bytes.div_ceil(settings.chunks)
-                + COMMITMENT_SIGNATURE_BYTES
+                + settings.waggle_header_bytes.max(COMMITMENT_SIGNATURE_BYTES)
+                + settings.waggle_object_id_bytes
                 + 1024,
         ))
     });
@@ -615,6 +686,18 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_ordered_pushes(settings.waggle_ordered_pushes)
             .with_request_delay(Duration::from_millis(settings.waggle_request_delay_ms))
             .with_withholding(settings.withholders.contains(&cfg.node_id))
+            .with_wire(
+                WireOptions {
+                    object_id_bytes: settings.waggle_object_id_bytes,
+                    header_padding: settings
+                        .waggle_header_bytes
+                        .saturating_sub(COMMITMENT_SIGNATURE_BYTES),
+                    skip_complete_peers: settings.waggle_skip_complete_peers,
+                    push_skips_received: settings.waggle_push_skips_received,
+                    stats: settings.woof_wire_stats,
+                },
+                start,
+            )
         }),
         waggle_pull: (settings.mode == Mode::AnnouncePullWaggle).then(|| {
             ProofWagglePull::new(
@@ -775,6 +858,11 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             let round = u32::try_from(round)?;
             event["woof_push"] =
                 serde_json::to_value(waggle.push_stats(|key| key.subnet / ROUND_SUBNETS == round))?;
+            if settings.woof_wire_stats {
+                event["woof_wire"] = serde_json::to_value(
+                    waggle.wire_stats(|key| key.subnet / ROUND_SUBNETS == round),
+                )?;
+            }
         }
         event["event"] = "proof_traffic".into();
         event["node_id"] = cfg.node_id.into();
@@ -782,6 +870,12 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
         event["peers"] = swarm.connected_peers().count().into();
         event["pending_fetches"] = pending.into();
         log(event);
+    }
+    if let Some(waggle) = run.waggle.as_ref().filter(|_| settings.woof_wire_stats) {
+        log(
+            serde_json::json!({"event": "woof_series", "node_id": cfg.node_id,
+            "bucket_ms": SERIES_BUCKET.as_millis(), "bytes": waggle.wire_series()}),
+        );
     }
     Ok(())
 }
@@ -821,6 +915,13 @@ mod tests {
                 withholders: Vec::new(),
                 crashing: Vec::new(),
                 crash_ms: 0,
+                round_producers: Vec::new(),
+                waggle_object_id_bytes: 0,
+                waggle_header_bytes: 0,
+                waggle_send_queue: 0,
+                waggle_skip_complete_peers: false,
+                waggle_push_skips_received: false,
+                woof_wire_stats: false,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -896,6 +997,44 @@ mod tests {
             "chunks": 64, "producers": [key(0, 7), key(0, 9)], "rounds": 2, "slot_ms": 12000}))
         .unwrap();
         assert_eq!(release_schedule(&old, 9).into_iter().map(|(ms, _)| ms).collect::<Vec<_>>(), vec![6000, 18000]);
+    }
+
+    #[test]
+    fn each_round_can_have_its_own_producers() {
+        let key = |subnet, producer| ProofKey { subnet, producer };
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 64, "producers": [key(0, 7), key(0, 9)], "rounds": 2, "slot_ms": 12000,
+            "aggregator_delay_ms": 600,
+            "round_producers": [[key(0, 7), key(0, 9)], [key(0, 9), key(1, 7), key(0, 3)]]}))
+        .unwrap();
+        let at = |node| {
+            release_schedule(&settings, node)
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let later = |subnet, producer| key(subnet + ROUND_SUBNETS, producer);
+        // Positions are per round: 9 is second in round 0 and first in round 1.
+        assert_eq!(at(7), vec![(10200, key(0, 7)), (22200, later(1, 7))]);
+        assert_eq!(at(9), vec![(10800, key(0, 9)), (22200, later(0, 9))]);
+        assert_eq!(at(3), vec![(22800, later(0, 3))]);
+        assert_eq!(settings.roster().len(), 5);
+        assert_eq!(settings.latest_offset(), 600);
+        // Settings without them keep one roster for every round.
+        let old: Settings = serde_json::from_value(serde_json::json!({
+            "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 64, "producers": [key(0, 7)], "rounds": 2, "slot_ms": 12000}))
+        .unwrap();
+        assert_eq!(old.roster(), vec![(0, key(0, 7)), (1, later(0, 7))]);
+        assert!(!old.waggle_skip_complete_peers && !old.woof_wire_stats);
+        assert_eq!(
+            (
+                old.waggle_object_id_bytes,
+                old.waggle_header_bytes,
+                old.waggle_send_queue
+            ),
+            (0, 0, 0)
+        );
     }
 
     #[test]
