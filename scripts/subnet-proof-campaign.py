@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run matched proof-only Shadow arms and summarize coverage, latency and traffic."""
 import argparse
+import bisect
 import csv
 import json
 import math
@@ -40,6 +41,8 @@ def make_case(args, seed, copies):
 
 
 def make_network_case(args, seed, copies):
+    if getattr(args, "pq2_network", False):
+        return make_pq2_case(args, seed, copies)
     if getattr(args, "network_config", None):
         return make_mixed_case(args, seed, copies)
     exp = SHADOW["experiment_defaults"]({
@@ -127,8 +130,135 @@ def make_mixed_case(args, seed, copies):
     return exp, nodes, latency, producers, sorted(edges)
 
 
-WAGGLE_MODES = ("waggle", "announce_pull_waggle")
+# The pq-devnet-2 network of ~/dev/pq-eth-shadow-pq2/scripts/gen_config.py, scenario "full":
+# (class, validators per host, hosts), in the order of the validator indices.
+PQ2_VALIDATORS = 65536
+PQ2_GROUPS = [("supernode", 500, 126), ("supernode", 416, 1), ("large", 64, 30), ("small", 8, 25)]
+# Per class: uplink and downlink in Mbit/s, latency added at each end in ms.
+PQ2_CLASSES = {"supernode": (1000, 1000, 0), "large": (50, 100, 15), "small": (15, 50, 40)}
+# The ethshadow locations the devnet's hosts are spread over, with weights.
+PQ2_REGIONS = [("europe", 3), ("na_east", 3), ("na_west", 1), ("east_asia", 1), ("west_asia", 1),
+               ("australia", 1)]
+# ethshadow's built-in location latencies (lib/src/config/ethshadow.rs), one way, in ms.
+PQ2_LATENCY = {
+    "australia": {"australia": 2, "east_asia": 110, "europe": 165, "na_west": 110, "na_east": 150,
+                  "south_america": 190, "south_africa": 220, "west_asia": 180},
+    "east_asia": {"australia": 110, "east_asia": 4, "europe": 125, "na_west": 100, "na_east": 140,
+                  "south_america": 175, "south_africa": 175, "west_asia": 110},
+    "europe": {"australia": 165, "east_asia": 125, "europe": 2, "na_west": 110, "na_east": 70,
+               "south_america": 140, "south_africa": 95, "west_asia": 60},
+    "na_west": {"australia": 110, "east_asia": 100, "europe": 110, "na_west": 2, "na_east": 60,
+                "south_america": 100, "south_africa": 160, "west_asia": 150},
+    "na_east": {"australia": 150, "east_asia": 140, "europe": 70, "na_west": 60, "na_east": 2,
+                "south_america": 100, "south_africa": 130, "west_asia": 110},
+    "south_america": {"australia": 190, "east_asia": 175, "europe": 140, "na_west": 100,
+                      "na_east": 100, "south_america": 7, "south_africa": 195, "west_asia": 145},
+    "south_africa": {"australia": 220, "east_asia": 175, "europe": 95, "na_west": 160, "na_east": 130,
+                     "south_america": 190, "south_africa": 7, "west_asia": 110},
+    "west_asia": {"australia": 180, "east_asia": 110, "europe": 60, "na_west": 150, "na_east": 110,
+                  "south_america": 145, "south_africa": 110, "west_asia": 5},
+}
 
+
+def pq2_spread(count):
+    """`count` hosts over PQ2_REGIONS by weight (largest remainder), as gen_config.py's spread."""
+    total = sum(weight for _, weight in PQ2_REGIONS)
+    exact = [(name, count * weight / total) for name, weight in PQ2_REGIONS]
+    result = {name: int(share) for name, share in exact}
+    left = count - sum(result.values())
+    for name, share in sorted(exact, key=lambda item: item[1] - int(item[1]), reverse=True)[:left]:
+        result[name] += 1
+    return [(name, result[name]) for name, _ in PQ2_REGIONS if result[name]]
+
+
+def pq2_latency_ms(a, b):
+    """One-way latency between two hosts, as ethshadow builds it: the locations' latency plus
+    the added latency of both ends' classes."""
+    return PQ2_LATENCY[a["region"]][b["region"]] + PQ2_CLASSES[a["class"]][2] + PQ2_CLASSES[b["class"]][2]
+
+
+def pq2_producers(nodes, subnets, copies, rounds, seed):
+    """Per round, `copies` distinct producers per committee, each drawn by a uniform validator
+    index, so a host is drawn in proportion to its validators. Committees are drawn in order."""
+    starts = [n["first_validator"] for n in nodes]
+    rng = random.Random(f"leansim-pq2-producers-{seed}")
+    out = []
+    for _ in range(rounds):
+        producers = []
+        for subnet in range(subnets):
+            chosen = []
+            while len(chosen) < copies:
+                host = nodes[bisect.bisect_right(starts, rng.randrange(PQ2_VALIDATORS)) - 1]["node_id"]
+                if host not in chosen:
+                    chosen.append(host)
+            producers += [{"subnet": subnet, "producer": host} for host in chosen]
+        out.append(producers)
+    return out
+
+
+def make_pq2_case(args, seed, copies):
+    """pq-devnet-2's 182 hosts: classes, validators, regions and latencies as gen_config.py and
+    ethshadow build them, connected as a full mesh (Lighthouse's target of 200 peers exceeds 181)."""
+    exp = SHADOW["experiment_defaults"]({
+        "run_id": "pq-subnet-proofs", "validator_count": PQ2_VALIDATORS, "subnet_count": args.subnets,
+        "local_aggregators_per_subnet": copies, "geo_seed": seed, "use_geo_latency": False,
+        "run_timeout_secs": args.seconds, "aggregate_proof_bytes": args.proof_bytes,
+        "gossipsub_mesh_n": 8, "gossipsub_mesh_n_low": 4, "gossipsub_mesh_n_high": 12,
+        "gossipsub_mesh_outbound_min": 2, "gossipsub_heartbeat_interval_ms": 300,
+        "gossipsub_idontwant_threshold_bytes": args.idontwant_bytes,
+        "network_defaults": {"uplink_mbps": 15, "downlink_mbps": 50, "latency_ms": 50},
+    })
+    SHADOW["validate_experiment"](exp)
+    nodes, first = [], 0
+    for class_name, validators, count in PQ2_GROUPS:
+        up, down, _ = PQ2_CLASSES[class_name]
+        for region, in_region in pq2_spread(count):
+            for _ in range(in_region):
+                i = len(nodes)
+                ip = SHADOW["subnet_ip"](0, i)
+                nodes.append({"node_id": i, "role": "validator", "subnet_id": 0, "ip": ip,
+                              "listen_addr": f"/ip4/{ip}/udp/9090/quic-v1", "seed_addrs": [],
+                              "class": class_name, "region": region, "validators": validators,
+                              "first_validator": first, "uplink_mbps": up, "downlink_mbps": down})
+                first += validators
+    assert first == PQ2_VALIDATORS and len(nodes) == 182
+    # Every pair connects once; a coin decides which end dials.
+    rng = random.Random(f"leansim-pq2-mesh-{seed}")
+    edges = []
+    for left in range(len(nodes)):
+        for right in range(left + 1, len(nodes)):
+            source, target = (left, right) if rng.getrandbits(1) else (right, left)
+            nodes[source]["seed_addrs"].append(nodes[target]["listen_addr"])
+            edges.append((left, right))
+    rounds = pq2_producers(nodes, args.subnets, copies, args.rounds, seed)
+    return exp, nodes, None, rounds[0], edges, rounds
+
+
+def write_pq2_topology(path, nodes):
+    """One graph node per host; every pair, and each host to itself, has a direct edge."""
+    with path.open("w", encoding="utf-8") as output:
+        output.write("graph [\n  directed 0\n")
+        for node in nodes:
+            output.write(f'  node [\n    id {node["node_id"]}\n    hostname "node-{node["node_id"]}"\n  ]\n')
+        for a in nodes:
+            for b in nodes[a["node_id"]:]:
+                output.write(f'  edge [\n    source {a["node_id"]}\n    target {b["node_id"]}\n'
+                             f'    latency "{pq2_latency_ms(a, b)} ms"\n    packet_loss 0.0\n  ]\n')
+        output.write("]\n")
+
+
+def capture_packets(yaml_path, hosts):
+    """Turns on Shadow's packet capture, IP and UDP headers only, on `hosts`."""
+    text = yaml_path.read_text()
+    for host in hosts:
+        block = f"  node-{host}:\n"
+        assert text.count(block) == 1, host
+        text = text.replace(block, block + '    host_options:\n      pcap_enabled: true\n'
+                                           '      pcap_capture_size: "64 B"\n')
+    yaml_path.write_text(text)
+
+
+WAGGLE_MODES = ("waggle", "announce_pull_waggle")
 
 def faulty_hosts(nodes, producers, seed, percent):
     """`percent` of the hosts, the first in a seeded order of those that produce no proof.
@@ -150,12 +280,15 @@ def crash_ms(args):
 
 
 def generate(path, mode, case, args):
-    exp, nodes, latency, producers, edges = case
+    exp, nodes, latency, producers, edges, *extra = case
+    round_producers = extra[0] if extra else None
     path.mkdir(parents=True, exist_ok=False)
     settings = {"mode": mode, "release_ms": args.release_ms, "stagger_ms": args.stagger_ms,
                 "commitment_lead_ms": args.commitment_lead_ms, "chunks": args.chunks, "producers": producers,
                 "rounds": args.rounds, "slot_ms": args.slot_ms,
                 "aggregator_delay_ms": getattr(args, "aggregator_delay_ms", 0)}
+    if round_producers is not None:
+        settings["round_producers"] = round_producers
     # Only WOOF reads the push fanout; other arms' settings stay as they were.
     if mode == "waggle" and getattr(args, "waggle_fanout", None) is not None:
         settings["waggle_fanout"] = args.waggle_fanout
@@ -167,6 +300,11 @@ def generate(path, mode, case, args):
         settings["waggle_ordered_pushes"] = True
     if mode == "waggle" and getattr(args, "waggle_request_delay_ms", None) is not None:
         settings["waggle_request_delay_ms"] = args.waggle_request_delay_ms
+    # WOOF wire options and the EIP-8529 rule, written only when asked for.
+    for name in ("waggle_object_id_bytes", "waggle_header_bytes", "waggle_send_queue",
+                 "waggle_skip_complete_peers", "waggle_push_skips_received", "woof_wire_stats"):
+        if mode == "waggle" and getattr(args, name, None):
+            settings[name] = getattr(args, name)
     # Faults are written only when asked for, so fault-free settings stay as they were.
     if hosts := faulty_hosts(nodes, producers, exp.get("geo_seed"), getattr(args, "withholders", 0)):
         settings["withholders"] = hosts
@@ -175,8 +313,11 @@ def generate(path, mode, case, args):
     json_write(path / "proof-settings.json", settings)
     json_write(path / "network.json", {"nodes": nodes, "edges": edges, "experiment": exp})
     # Physical latency graph, separate from the libp2p overlay.
-    countries = [n["country"] for n in nodes] if latency is not None else None
-    SHADOW["write_topology"](path / "topology.gml", nodes, exp, countries, latency)
+    if all("region" in n for n in nodes):
+        write_pq2_topology(path / "topology.gml", nodes)
+    else:
+        countries = [n["country"] for n in nodes] if latency is not None else None
+        SHADOW["write_topology"](path / "topology.gml", nodes, exp, countries, latency)
     for node in nodes:
         config = {key: node[key] for key in ("node_id", "role", "subnet_id", "listen_addr", "seed_addrs")}
         config["experiment"] = exp
@@ -185,6 +326,8 @@ def generate(path, mode, case, args):
     command = f'subnet-proof --settings {shlex.quote(str(path / "proof-settings.json"))}'
     binary = str(getattr(args, "native_binary", None) or SHADOW["LEANSIM_BIN_DOCKER"])
     SHADOW["write_shadow_yaml"](path / "shadow.yaml", nodes, exp, binary, command=command)
+    if classes := getattr(args, "pcap_classes", None):
+        capture_packets(path / "shadow.yaml", [n["node_id"] for n in nodes if n.get("class") in classes])
     for node in nodes:
         del node["config_path"]
 
@@ -260,6 +403,8 @@ def read_events(path, rounds, faults=None):
             node = event["node_id"]
             assert node == int(stdout.parent.name.removeprefix("node-"))
             kind = event["event"]
+            if kind == "woof_series":
+                continue
             if kind == "proof_traffic":
                 release, completion, traffic = out[event.get("round", 0)]
                 assert node not in traffic
@@ -322,6 +467,12 @@ def fault_summary(settings, faults, honest):
     return out
 
 
+def round_producers(settings, round_):
+    """The producers of a round: their own list when they change per round."""
+    rounds = settings.get("round_producers")
+    return rounds[round_] if rounds else settings["producers"]
+
+
 def summarize_round(path, settings, round_, events, faults=None):
     network = json.loads((path / "network.json").read_text())
     exp = network["experiment"]
@@ -330,7 +481,8 @@ def summarize_round(path, settings, round_, events, faults=None):
     crashing = set(settings.get("crashing", []))
     honest = nodes - crashing - set(settings.get("withholders", []))
     subnets = set(range(exp["subnet_count"]))
-    proofs = {(p["subnet"], p["producer"]) for p in settings["producers"]}
+    producers = round_producers(settings, round_)
+    proofs = {(p["subnet"], p["producer"]) for p in producers}
     release, completion, traffic = events
     assert all(key in proofs for key in release) and all((s, p) in proofs for _, s, p in completion)
     waggle_pull = defaultdict(int)
@@ -338,6 +490,7 @@ def summarize_round(path, settings, round_, events, faults=None):
         for name, value in (event.get("waggle_pull") or {}).items():
             waggle_pull[name] += value
     woof_push = sum_woof_push(event.get("woof_push") for event in traffic.values())
+    woof_wire = sum_woof_push(event.get("woof_wire") for event in traffic.values())
     # A host that crashed before a round's traffic count started reports nothing for it.
     assert nodes - crashing <= set(traffic) <= nodes, f"missing host traffic in {path}"
     assert set(release) == proofs, f"missing producers in {path}"
@@ -367,7 +520,7 @@ def summarize_round(path, settings, round_, events, faults=None):
             "ready_p50_ms": percentile(ready.values(), .50), "ready_p95_ms": percentile(ready.values(), .95),
             "ready_p99_ms": percentile(ready.values(), .99), "ready_last_ms": max(ready.values(), default=None),
             "proof_p95_ms": percentile(deliveries, .95),
-            "held_k": held_k(honest, subnets, completion, release, settings["producers"]),
+            "held_k": held_k(honest, subnets, completion, release, producers),
             **({"faults": fault_summary(settings, faults or {}, honest)} if honest != nodes else {}),
             "ready_by_ms": {ms: sum(at <= ms for at in ready.values()) for ms in DEADLINES},
             "quic_stream_bytes": sent, "mean_sent_bytes": sent / len(nodes),
@@ -375,7 +528,8 @@ def summarize_round(path, settings, round_, events, faults=None):
             "pending_fetches": sum(t["pending_fetches"] for t in traffic.values()),
             "chunks_signed": sum(t.get("chunks_signed", 0) for t in traffic.values()),
             "chunks_unsigned": sum(t.get("chunks_unsigned", 0) for t in traffic.values()),
-            "waggle_pull": dict(waggle_pull) or None, "woof_push": woof_push, "directory": str(path)}
+            "waggle_pull": dict(waggle_pull) or None, "woof_push": woof_push,
+            **({"woof_wire": woof_wire} if woof_wire is not None else {}), "directory": str(path)}
 
 
 def build_parser():
@@ -384,6 +538,9 @@ def build_parser():
     layout = parser.add_mutually_exclusive_group()
     layout.add_argument("--nodes", type=int)
     layout.add_argument("--network-config", type=Path, help="Existing mixed-network TOML with a node map relative to it")
+    layout.add_argument("--pq2-network", action="store_true",
+                        help="pq-devnet-2's 182 Lighthouse hosts as a full mesh, with producers drawn per "
+                             "round in proportion to validators")
     parser.add_argument("--subnets", type=int, default=16)
     parser.add_argument("--copies", type=int, nargs="+", default=[1, 2])
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43])
@@ -407,6 +564,20 @@ def build_parser():
                         help="WOOF: how long a relay pushes after its first piece of a proof (binary default 250)")
     parser.add_argument("--aggregator-delay-ms", type=int, default=0,
                         help="Staggered aggregators (pq spec): position p in a subnet's roster releases p * this later")
+    parser.add_argument("--waggle-object-id-bytes", type=int, default=0,
+                        help="WOOF: pad object ids to this length (Lighthouse's AggregateId: 48)")
+    parser.add_argument("--waggle-header-bytes", type=int, default=0,
+                        help="WOOF: header bytes a chunk carries to a peer that may lack it (at least 2400)")
+    parser.add_argument("--waggle-send-queue", type=int, default=0,
+                        help="WOOF: messages queued per peer stream (Waggle's default, 100, when 0)")
+    parser.add_argument("--waggle-skip-complete-peers", action="store_true",
+                        help="WOOF: omit an announcement to a peer known to hold every chunk (EIP-8529)")
+    parser.add_argument("--waggle-push-skips-received", action="store_true",
+                        help="WOOF: never push a chunk to a peer that sent it to us (as Lighthouse)")
+    parser.add_argument("--woof-wire-stats", action="store_true",
+                        help="WOOF: log messages and bytes by type per round, and a 100 ms byte series")
+    parser.add_argument("--pcap-classes", nargs="+", choices=sorted(PQ2_CLASSES),
+                        help="--pq2-network: capture IP and UDP headers on the hosts of these classes")
     parser.add_argument("--withholders", type=float, nargs="?", const=1.0, default=0.0, metavar="PERCENT",
                         help="Waggle arms: this share of the hosts (1%% when no value is given) advertise proofs "
                              "but never send them; producers are never chosen")
@@ -439,9 +610,15 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     args.nodes = 512 if args.nodes is None else args.nodes
-    if not args.network_config and not (1 <= args.subnets <= args.nodes and args.nodes % args.subnets == 0
-            and 0 <= args.dials < args.nodes and max(args.copies) <= args.nodes // args.subnets):
+    if (not args.network_config and not args.pq2_network
+            and not (1 <= args.subnets <= args.nodes and args.nodes % args.subnets == 0
+                     and 0 <= args.dials < args.nodes and max(args.copies) <= args.nodes // args.subnets)):
         parser.error("invalid synthetic network parameters")
+    if args.pcap_classes and not args.pq2_network:
+        parser.error("--pcap-classes needs --pq2-network")
+    if not (0 <= args.waggle_object_id_bytes <= 256 and args.waggle_send_queue >= 0
+            and (args.waggle_header_bytes == 0 or args.waggle_header_bytes >= 2400)):
+        parser.error("invalid WOOF wire options")
     if not (1 <= min(args.copies) and 1 <= args.chunks <= 256 and args.chunks & (args.chunks - 1) == 0
             and 1 <= args.proof_bytes <= 2 * 1024 * 1024 - 1024 and 0 <= args.stagger_ms
             and 0 <= args.aggregator_delay_ms

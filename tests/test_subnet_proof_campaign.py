@@ -334,3 +334,53 @@ class SubnetProofCampaignTest(unittest.TestCase):
         args = CAMPAIGN["build_parser"]().parse_args(["out"])
         self.assertEqual(args.chunks, 16)
         self.assertEqual(args.proof_bytes, 200_000)
+
+    def test_pq2_network_is_a_full_mesh_of_the_devnet_hosts_with_proportional_producers(self):
+        args = CAMPAIGN["build_parser"]().parse_args(["out", "--pq2-network", "--rounds", "3", "--seconds", "50"])
+        exp, nodes, _, producers, edges, rounds = CAMPAIGN["make_pq2_case"](args, 42, 4)
+        classes = [(n["class"], n["validators"]) for n in nodes]
+        self.assertEqual(classes, [("supernode", 500)] * 126 + [("supernode", 416)] + [("large", 64)] * 30
+                         + [("small", 8)] * 25)
+        self.assertEqual(sum(n["validators"] for n in nodes), 65536)
+        self.assertEqual([(n["uplink_mbps"], n["downlink_mbps"]) for n in nodes[-1:]], [(15, 50)])
+        # Every pair once, dialed by one end.
+        self.assertEqual(len(edges), 182 * 181 // 2)
+        self.assertEqual(sum(len(n["seed_addrs"]) for n in nodes), len(edges))
+        # Small hosts in Europe and Australia: 2 + 165 + 40 + 40.
+        europe = next(n for n in nodes if n["class"] == "small" and n["region"] == "europe")
+        australia = next(n for n in nodes if n["class"] == "small" and n["region"] == "australia")
+        self.assertEqual(CAMPAIGN["pq2_latency_ms"](europe, australia), 245)
+        self.assertEqual(CAMPAIGN["pq2_latency_ms"](europe, europe), 82)
+        # Per round 4 distinct hosts per committee; rounds differ; round 0 is `producers`.
+        self.assertEqual(len(rounds), 3)
+        self.assertEqual(producers, rounds[0])
+        for r in rounds:
+            for subnet in range(16):
+                self.assertEqual(len({p["producer"] for p in r if p["subnet"] == subnet}), 4)
+        self.assertNotEqual(rounds[0], rounds[1])
+        self.assertEqual(rounds, CAMPAIGN["make_pq2_case"](args, 42, 4)[5])
+        self.assertNotEqual(rounds, CAMPAIGN["make_pq2_case"](args, 43, 4)[5])
+
+    def test_woof_wire_options_are_written_only_when_asked_for(self):
+        exp = {"subnet_count": 1}
+        case = (exp, [], None, [{"subnet": 0, "producer": 0}], [], [[{"subnet": 0, "producer": 0}]])
+        on = ["--waggle-object-id-bytes", "48", "--waggle-header-bytes", "2607", "--waggle-send-queue", "1024",
+              "--waggle-skip-complete-peers", "--waggle-push-skips-received", "--woof-wire-stats"]
+        for extra, mode, written in ((on, "waggle", True), ([], "waggle", False), (on, "announce_pull", False)):
+            args = CAMPAIGN["build_parser"]().parse_args(["out", "--nodes", "16", "--subnets", "1"] + extra)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a"
+                original = CAMPAIGN["SHADOW"]
+                try:
+                    CAMPAIGN["generate"].__globals__["SHADOW"] = {**original, "write_topology": lambda *a: None,
+                                                                 "write_shadow_yaml": lambda *a, **k: None,
+                                                                 "LEANSIM_BIN_DOCKER": "x"}
+                    CAMPAIGN["generate"](path, mode, case, args)
+                finally:
+                    CAMPAIGN["generate"].__globals__["SHADOW"] = original
+                settings = json.loads((path / "proof-settings.json").read_text())
+            keys = {"waggle_object_id_bytes": 48, "waggle_header_bytes": 2607, "waggle_send_queue": 1024,
+                    "waggle_skip_complete_peers": True, "waggle_push_skips_received": True, "woof_wire_stats": True}
+            for key, value in keys.items():
+                self.assertEqual(settings.get(key), value if written else None, (key, mode, written))
+            self.assertEqual(settings["round_producers"], [[{"subnet": 0, "producer": 0}]])
