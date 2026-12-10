@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """One HTML page on announcement uplink in the pq-devnet-2 runs.
 
-    report-pq2-announce.py REPORT_DIR RUN_DIR...
+    report-pq2-announce.py REPORT_DIR [--code=TEXT] RUN_DIR...
+
+--code names the leansim commits the runs were made with (default: this checkout's HEAD).
 
 REPORT_DIR holds what collect-pq2-announce.py wrote for the same RUN_DIRs
 (pq2-announce.json, small-uplink.csv); the page goes to REPORT_DIR/index.html.
@@ -56,9 +58,10 @@ def mean(rows, f):
 def main():
     out = Path(sys.argv[1])
     runs = json.loads((out / "pq2-announce.json").read_text())
-    run_dirs = sys.argv[2:]
+    run_dirs = [a for a in sys.argv[2:] if not a.startswith("--code=")]
+    code = next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--code=")), None)
     assert len(run_dirs) == len(runs), "give the run directories collect-pq2-announce.py read, in order"
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).parent,
+    commit = code or subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).parent,
                             capture_output=True, text=True).stdout.strip()
     rows = {}
     for run, run_dir in zip(runs, run_dirs):
@@ -217,7 +220,7 @@ all are told.</li>
 
 <h2>Method and limits</h2>
 <ul>
-<li>leansim <code>feature/pq2-announce-skip</code> at {html.escape(commit)}; one seed (42) per arm.
+<li>leansim <code>feature/pq2-announce-skip</code>, {html.escape(commit)}; one seed (42) per arm.
 QUIC idle timeout 300 s in every arm, so no host loses a peer (with libp2p-quic's 10 s default, saturated small hosts
 dropped about half their peers, and leansim does not redial).</li>
 <li>Every run passes the gate: all 182 hosts report 181 peers in every slot, every host holds every proof of slots
