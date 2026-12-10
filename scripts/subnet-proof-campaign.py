@@ -309,6 +309,8 @@ def generate(path, mode, case, args):
     if mode == "waggle" and getattr(args, "waggle_announce_mode", "all") != "all":
         settings.update(waggle_announce_mode=args.waggle_announce_mode,
                         waggle_announce_peers=args.waggle_announce_peers)
+    if mode == "waggle" and getattr(args, "waggle_announce_interval_ms", 0):
+        settings["waggle_announce_interval_ms"] = args.waggle_announce_interval_ms
     if getattr(args, "quic_idle_timeout_ms", 0):
         settings["quic_idle_timeout_ms"] = args.quic_idle_timeout_ms
     # Faults are written only when asked for, so fault-free settings stay as they were.
@@ -589,6 +591,9 @@ def build_parser():
                              "random first peer per proof (stale)")
     parser.add_argument("--waggle-announce-peers", type=int, default=0,
                         help="WOOF: peers per announcement round in the stale mode")
+    parser.add_argument("--waggle-announce-interval-ms", type=int, default=0,
+                        help="WOOF: ms between announcement rounds, also a relay's wait from its first new chunk "
+                             "to its first round (default 0: 50 ms)")
     parser.add_argument("--quic-idle-timeout-ms", type=int, default=0,
                         help="QUIC idle timeout (libp2p-quic's default, 10 s, when 0)")
     parser.add_argument("--woof-wire-stats", action="store_true",
@@ -639,6 +644,8 @@ def main():
     if (args.waggle_announce_mode == "all") != (args.waggle_announce_peers == 0) or not (
             0 <= args.quic_idle_timeout_ms < 2**32):
         parser.error("--waggle-announce-peers goes with --waggle-announce-mode stale")
+    if args.waggle_announce_interval_ms < 0:
+        parser.error("--waggle-announce-interval-ms must not be negative")
     if not (1 <= min(args.copies) and 1 <= args.chunks <= 256 and args.chunks & (args.chunks - 1) == 0
             and 1 <= args.proof_bytes <= 2 * 1024 * 1024 - 1024 and 0 <= args.stagger_ms
             and 0 <= args.aggregator_delay_ms

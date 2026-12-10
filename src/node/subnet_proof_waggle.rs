@@ -200,6 +200,19 @@ pub(crate) struct WireOptions {
     pub(crate) stats: bool,
     /// Which peers each announcement round of a proof goes to.
     pub(crate) announce: AnnounceMode,
+    /// Time between announcement rounds, which is also the wait from a relay's first new
+    /// chunk to its first round; zero means `ANNOUNCE_INTERVAL`.
+    pub(crate) announce_interval: Duration,
+}
+
+impl WireOptions {
+    fn round_interval(&self) -> Duration {
+        if self.announce_interval.is_zero() {
+            ANNOUNCE_INTERVAL
+        } else {
+            self.announce_interval
+        }
+    }
 }
 
 /// Which peers a host announces a proof's `have` to, one round per `ANNOUNCE_INTERVAL`.
@@ -397,7 +410,7 @@ impl Proof {
         self.have.set(index);
         self.received += 1;
         self.first_chunk.get_or_insert(now);
-        self.announce_at.get_or_insert(now + ANNOUNCE_INTERVAL);
+        self.announce_at.get_or_insert(now + self.wire.round_interval());
         self.received == self.slots.len()
     }
 
@@ -603,7 +616,7 @@ impl Proof {
             }
         }
         if senders.keys().any(|p| stale(self, p)) {
-            self.announce_at = Some(now + ANNOUNCE_INTERVAL);
+            self.announce_at = Some(now + self.wire.round_interval());
         }
     }
 
@@ -1874,6 +1887,28 @@ mod tests {
                 got
             })
             .collect()
+    }
+
+    #[test]
+    fn the_announce_interval_spaces_rounds_and_delays_a_relays_first_round() {
+        assert_eq!(WireOptions::default().round_interval(), ANNOUNCE_INTERVAL);
+        let interval = Duration::from_millis(200);
+        let wire = WireOptions {
+            announce: AnnounceMode::Stale(2),
+            announce_interval: interval,
+            ..WireOptions::default()
+        };
+        // We hold chunks 0 and 1 of 4; five peers have not been told.
+        let peers: Vec<PeerId> = (0..5).map(|_| PeerId::random()).collect();
+        let (mut proof, senders, _receivers, _) = relay_with(wire, &peers);
+        let now = Instant::now();
+        proof.announce(&senders, now, &mut StdRng::seed_from_u64(1));
+        assert_eq!(proof.announce_at, Some(now + interval));
+        // With no round pending, a new chunk starts the next round one interval later.
+        proof.announce_at = None;
+        let later = now + Duration::from_millis(30);
+        proof.insert(2, vec![0; 8], later);
+        assert_eq!(proof.announce_at, Some(later + interval));
     }
 
     #[test]

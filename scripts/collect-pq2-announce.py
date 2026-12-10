@@ -83,6 +83,10 @@ def sent_per_bucket(pcap, ip):
 
 def label(settings):
     arm = "WOOF" if settings.get("waggle_push_window_ms", 250) > 0 else "A&P"
+    interval = settings.get("waggle_announce_interval_ms", 0)
+    if interval:
+        arm, rule = label({**settings, "waggle_announce_interval_ms": 0})
+        return arm, f"{rule}@{interval}ms"
     omit = [name for key, name in (("waggle_skip_complete_peers", "skip"), ("waggle_skip_covering_peers", "cover"))
             if settings.get(key)]
     if settings.get("waggle_announce_mode", "all") != "all":
@@ -120,7 +124,9 @@ def read_run(path):
     assert len(series) == len(nodes), f"missing woof_series in {path}"
     arm, rule = label(settings)
     seed = network["experiment"]["geo_seed"]
-    out = {"run": path.name, "arm": arm, "rule": rule, "seed": seed, "rounds": []}
+    out = {"run": path.name, "arm": arm, "rule": rule, "seed": seed, "rounds": [],
+           "announce_peers": settings.get("waggle_announce_peers", 0),
+           "announce_interval_ms": settings.get("waggle_announce_interval_ms", 0) or 50}
     copies = len(settings["round_producers"][0]) // network["experiment"]["subnet_count"]
     subnets = range(network["experiment"]["subnet_count"])
     pcaps = {}

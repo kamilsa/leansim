@@ -124,6 +124,10 @@ pub struct Settings {
     /// QUIC idle timeout in ms (0: libp2p-quic's default, 10 s).
     #[serde(default)]
     quic_idle_timeout_ms: u32,
+    /// WOOF only: ms between announcement rounds, also a relay's wait from its first new
+    /// chunk to its first round (0: 50 ms).
+    #[serde(default)]
+    waggle_announce_interval_ms: u64,
 }
 
 /// `AnnounceMode` as written in the settings file.
@@ -736,6 +740,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                     push_skips_received: settings.waggle_push_skips_received,
                     stats: settings.woof_wire_stats,
                     announce: announce_mode,
+                    announce_interval: Duration::from_millis(settings.waggle_announce_interval_ms),
                 },
                 start,
             )
@@ -967,6 +972,7 @@ mod tests {
                 waggle_announce_mode: AnnounceSetting::All,
                 waggle_announce_peers: 0,
                 quic_idle_timeout_ms: 0,
+                waggle_announce_interval_ms: 0,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -1075,6 +1081,7 @@ mod tests {
         assert!(!old.waggle_skip_covering_peers);
         assert_eq!(old.announce_mode().unwrap(), AnnounceMode::All);
         assert_eq!(old.quic_idle_timeout_ms, 0);
+        assert_eq!(old.waggle_announce_interval_ms, 0);
         let mode = |extra: serde_json::Value| {
             let mut value = serde_json::json!({
                 "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
