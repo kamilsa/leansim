@@ -194,7 +194,7 @@ def main():
             assert all(h["reached"] == h["hosts"] for c in CLASSES for h in s["held"][c]), k
             body.append(f"<tr><td>{html.escape(k[0])}</td><td>{html.escape(NAMES[k[1]])}</td>{cells}"
                         f"<td>{s['slot6_validators']:,} of {sum(VALIDATORS.values()):,}</td></tr>")
-        return f'<div class="table-scroll"><table>{head}{"".join(body)}</table></div>'
+        return f'<div class="table-scroll"><table class="held">{head}{"".join(body)}</table></div>'
 
     sections = []
     for arm, title in ARMS.items():
@@ -231,7 +231,8 @@ h1 {{ font-size: 26px; margin-bottom: 4px; }} h2 {{ font-size: 20px; margin-top:
 .table-scroll {{ overflow-x: auto; }}
 table {{ border-collapse: collapse; font-size: 13.5px; margin: 8px 0 16px; }}
 th, td {{ border-bottom: 1px solid #e3e3e3; padding: 5px 9px; text-align: right; white-space: nowrap; }}
-th:first-child, td:first-child {{ text-align: left; }} th {{ background: #f6f6f6; font-weight: 600; }}
+th:first-child, td:first-child, table.held td:nth-child(2) {{ text-align: left; }}
+table.held th {{ text-align: center; }} th {{ background: #f6f6f6; font-weight: 600; }}
 code {{ background: #f3f3f3; padding: 1px 4px; border-radius: 3px; font-size: 13px; }}
 ul {{ padding-left: 22px; }}
 </style></head><body>
