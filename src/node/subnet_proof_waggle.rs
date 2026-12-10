@@ -209,7 +209,7 @@ pub(crate) enum AnnounceMode {
     /// with the first chunk held and stop once every peer is known to hold every chunk.
     Random(usize),
     /// Every round, at most this many peers not yet told the current `have`, taken in
-    /// turn; rounds stop once every peer has been told.
+    /// turn from a random first peer per proof; rounds stop once every peer has been told.
     Stale(usize),
 }
 
@@ -549,7 +549,7 @@ impl Proof {
                 }
             }
             AnnounceMode::Random(n) => self.announce_random(senders, now, n, rng),
-            AnnounceMode::Stale(n) => self.announce_stale(senders, now, n),
+            AnnounceMode::Stale(n) => self.announce_stale(senders, now, n, rng),
         }
     }
 
@@ -576,7 +576,17 @@ impl Proof {
         self.announce_at = Some(now + ANNOUNCE_INTERVAL);
     }
 
-    fn announce_stale(&mut self, senders: &Senders, now: Instant, n: usize) {
+    fn announce_stale(&mut self, senders: &Senders, now: Instant, n: usize, rng: &mut StdRng) {
+        // Each proof starts its turns at a random peer, so the same peers are not told
+        // first about every proof.
+        if self.announce_cursor.is_none() {
+            self.announce_cursor = senders
+                .keys()
+                .copied()
+                .collect::<Vec<_>>()
+                .choose(rng)
+                .copied();
+        }
         let count = self.slots.len();
         let have = self.have;
         let stale = |proof: &Self, peer: &PeerId| {
@@ -1960,6 +1970,24 @@ mod tests {
             proof.announce(&senders, now, &mut rng);
             assert_eq!(announced_to(&receivers).iter().filter(|&&t| t).count(), 2);
         }
+    }
+
+    #[test]
+    fn stale_announcing_starts_each_proof_at_a_random_peer() {
+        let wire = WireOptions {
+            announce: AnnounceMode::Stale(1),
+            ..WireOptions::default()
+        };
+        let peers: Vec<PeerId> = (0..8).map(|_| PeerId::random()).collect();
+        let mut first = BTreeSet::new();
+        for seed in 0..20 {
+            let (mut proof, senders, receivers, _) = relay_with(wire, &peers);
+            proof.announce(&senders, Instant::now(), &mut StdRng::seed_from_u64(seed));
+            let told = announced_to(&receivers);
+            assert_eq!(told.iter().filter(|&&t| t).count(), 1);
+            first.insert(told.iter().position(|&t| t).unwrap());
+        }
+        assert!(first.len() > 3, "first peers told: {first:?}");
     }
 
     #[test]
