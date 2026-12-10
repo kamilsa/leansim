@@ -40,6 +40,7 @@ def run_metrics(run):
         m[f"{c}_woof"] = avg(lambda s: s["classes"][c]["woof_bytes_per_host"])
         m[f"{c}_p50"] = avg(lambda s: s["classes"][c]["held"]["4"]["p50_ms"])
         m[f"{c}_p95"] = avg(lambda s: s["classes"][c]["held"]["4"]["p95_ms"])
+    m["small_serve"] = avg(lambda s: s["classes"]["small"]["bytes_per_host"]["serve"])
     m["small_ip"] = avg(lambda s: s["classes"]["small"]["pcap"]["ip_bytes_sent_per_host"])
     m["small_sat"] = avg(lambda s: s["classes"]["small"]["pcap"]["buckets_at_90pct_uplink_share"])
     last = run["rounds"][SLOTS]["classes"]
@@ -113,6 +114,22 @@ def main():
             "margin": {"t": 40, "l": 60, "r": 20, "b": 90}, "height": 380}}
         return f'<div class="chart" id="{fid}"></div>'
 
+    def by_rate(fid, metric, title, unit, scale):
+        data = []
+        for ms in intervals:
+            ks = [(n, ms) for n in peers if (n, ms) in rows]
+            data.append({"type": "scatter", "mode": "markers", "name": f"{ms} ms",
+                         "x": [k[0] * 1000 / ms for k in ks], "y": [rows[k][metric][0] / scale for k in ks],
+                         "text": [f"N={k[0]}" for k in ks], "marker": {"size": 8, "color": COLOURS.get(ms, "#555")},
+                         "hovertemplate": "%{text}, " + f"{ms} ms" + ": %{x:.0f}/s, %{y:.3f} " + unit + "<extra></extra>"})
+        figures[fid] = {"data": data, "layout": {
+            "title": {"text": title, "font": {"size": 14}, "x": 0},
+            "xaxis": {"type": "log", "title": "announcement rate N ÷ interval (peers per second, per proof)"},
+            "yaxis": {"title": unit, "rangemode": "tozero"},
+            "legend": {"title": {"text": "round interval"}, "orientation": "h", "y": -0.25},
+            "margin": {"t": 40, "l": 60, "r": 20, "b": 90}, "height": 380}}
+        return f'<div class="chart" id="{fid}"></div>'
+
     def heatmap(fid, metric, title, unit, scale, fmt):
         z = [[rows[(n, ms)][metric][0] / scale if (n, ms) in rows else None for n in peers] for ms in intervals]
         text = [[(fmt.format(v) if v is not None else "") for v in r] for r in z]
@@ -158,7 +175,12 @@ def main():
         lines("small-p95", "small_p95", "Small hosts: p95 time to all 64 proofs", "s", 1e3),
         lines("small-ip", "small_ip", "Small hosts: IP bytes sent per slot", "MB", 1e6),
         lines("small-ann", "small_ann", "Small hosts: announcement bytes per slot", "MB", 1e6),
-        lines("small-sat", "small_sat", "Small hosts: share of 100 ms intervals at ≥90% of uplink", "share", 1)])
+        lines("small-sat", "small_sat", "Small hosts: share of 100 ms intervals at ≥90% of uplink", "share", 1),
+        lines("small-serve", "small_serve", "Small hosts: served chunk bytes per slot", "MB", 1e6),
+        lines("small-woof", "small_woof", "Small hosts: WOOF bytes sent per slot", "MB", 1e6)])
+    rate = "".join([
+        by_rate("rate-p95", "small_p95", "Small hosts: p95 time to all 64 proofs", "s", 1e3),
+        by_rate("rate-ip", "small_ip", "Small hosts: IP bytes sent per slot", "MB", 1e6)])
     others = "".join([
         lines("large-p95", "large_p95", "Large hosts: p95 time to all 64 proofs", "s", 1e3),
         lines("large-woof", "large_woof", "Large hosts: WOOF bytes sent per slot", "MB", 1e6),
@@ -224,6 +246,14 @@ resolved by {len(seeds)} seeds.</p></div>
 <h2>Small hosts against N × interval</h2>
 <p class="caption">Means over seeds.</p>
 {heat}
+
+<h2>What sets the result: the announcement rate</h2>
+<p class="caption">The same means plotted against N ÷ interval, how many peers a host tells about a proof per second
+while it has news. Combinations with the same rate land on top of each other (N=1 at 25 ms, N=2 at 50 ms, N=4 at
+100 ms, N=8 at 200 ms), except where the interval's wait before a relay's first announcement adds delay (low N at
+200 ms). Below the best rate a small host announces less but is asked to serve more chunks, because peers hear of few
+holders and pull from the ones they heard of; above it, announcements fill the uplink.</p>
+<div class="grid">{rate}</div>
 
 <h2>Small hosts (15 Mbit/s up)</h2>
 <p class="caption">Mean over seeds of each run's mean over slots 1-5; bars are the min-max over seeds. Time is after the
