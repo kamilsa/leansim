@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
 use super::subnet_proof_waggle::{
-    ProofWaggle, WireOptions, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DEFAULT_REQUEST_DELAY,
+    AnnounceMode, ProofWaggle, WireOptions, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DEFAULT_REQUEST_DELAY,
     DRIVE_INTERVAL, SERIES_BUCKET,
 };
 use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
@@ -111,6 +111,37 @@ pub struct Settings {
     /// WOOF only: log messages and bytes by type per round, and a byte series.
     #[serde(default)]
     woof_wire_stats: bool,
+    /// WOOF only: which peers an announcement round goes to.
+    #[serde(default)]
+    waggle_announce_mode: AnnounceSetting,
+    /// WOOF only: peers per announcement round in the `random` and `stale` modes.
+    #[serde(default)]
+    waggle_announce_peers: usize,
+    /// QUIC idle timeout in ms (0: libp2p-quic's default, 10 s).
+    #[serde(default)]
+    quic_idle_timeout_ms: u32,
+}
+
+/// `AnnounceMode` as written in the settings file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AnnounceSetting {
+    #[default]
+    All,
+    Random,
+    Stale,
+}
+
+impl Settings {
+    fn announce_mode(&self) -> anyhow::Result<AnnounceMode> {
+        let n = self.waggle_announce_peers;
+        match self.waggle_announce_mode {
+            AnnounceSetting::All => Ok(AnnounceMode::All),
+            _ if n == 0 => anyhow::bail!("waggle_announce_peers must be at least 1"),
+            AnnounceSetting::Random => Ok(AnnounceMode::Random(n)),
+            AnnounceSetting::Stale => Ok(AnnounceMode::Stale(n)),
+        }
+    }
 }
 
 fn default_fanout() -> u8 {
@@ -591,6 +622,7 @@ pub(super) fn prepare(key: ProofKey, config: &ExperimentConfig) -> Vec<u8> {
 }
 
 async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
+    let announce_mode = settings.announce_mode()?;
     let start = Instant::now();
     let experiment = &cfg.experiment;
     let key = node_keypair(cfg.node_id);
@@ -644,7 +676,12 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
     );
     let mut swarm = SwarmBuilder::with_existing_identity(key)
         .with_tokio()
-        .with_quic()
+        .with_quic_config(|mut quic| {
+            if settings.quic_idle_timeout_ms > 0 {
+                quic.max_idle_timeout = settings.quic_idle_timeout_ms;
+            }
+            quic
+        })
         .with_behaviour(|_| Behaviour {
             gossip,
             pull,
@@ -695,6 +732,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                     skip_complete_peers: settings.waggle_skip_complete_peers,
                     push_skips_received: settings.waggle_push_skips_received,
                     stats: settings.woof_wire_stats,
+                    announce: announce_mode,
                 },
                 start,
             )
@@ -922,6 +960,9 @@ mod tests {
                 waggle_skip_complete_peers: false,
                 waggle_push_skips_received: false,
                 woof_wire_stats: false,
+                waggle_announce_mode: AnnounceSetting::All,
+                waggle_announce_peers: 0,
+                quic_idle_timeout_ms: 0,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -1027,6 +1068,26 @@ mod tests {
         .unwrap();
         assert_eq!(old.roster(), vec![(0, key(0, 7)), (1, later(0, 7))]);
         assert!(!old.waggle_skip_complete_peers && !old.woof_wire_stats);
+        assert_eq!(old.announce_mode().unwrap(), AnnounceMode::All);
+        assert_eq!(old.quic_idle_timeout_ms, 0);
+        let mode = |extra: serde_json::Value| {
+            let mut value = serde_json::json!({
+                "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+                "chunks": 64, "producers": [key(0, 7)]});
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Settings>(value).unwrap().announce_mode()
+        };
+        assert_eq!(
+            mode(serde_json::json!({"waggle_announce_mode": "random", "waggle_announce_peers": 6}))
+                .unwrap(),
+            AnnounceMode::Random(6)
+        );
+        assert_eq!(
+            mode(serde_json::json!({"waggle_announce_mode": "stale", "waggle_announce_peers": 6}))
+                .unwrap(),
+            AnnounceMode::Stale(6)
+        );
+        assert!(mode(serde_json::json!({"waggle_announce_mode": "stale"})).is_err());
         assert_eq!(
             (
                 old.waggle_object_id_bytes,

@@ -305,6 +305,11 @@ def generate(path, mode, case, args):
                  "waggle_skip_complete_peers", "waggle_push_skips_received", "woof_wire_stats"):
         if mode == "waggle" and getattr(args, name, None):
             settings[name] = getattr(args, name)
+    if mode == "waggle" and getattr(args, "waggle_announce_mode", "all") != "all":
+        settings.update(waggle_announce_mode=args.waggle_announce_mode,
+                        waggle_announce_peers=args.waggle_announce_peers)
+    if getattr(args, "quic_idle_timeout_ms", 0):
+        settings["quic_idle_timeout_ms"] = args.quic_idle_timeout_ms
     # Faults are written only when asked for, so fault-free settings stay as they were.
     if hosts := faulty_hosts(nodes, producers, exp.get("geo_seed"), getattr(args, "withholders", 0)):
         settings["withholders"] = hosts
@@ -574,6 +579,14 @@ def build_parser():
                         help="WOOF: omit an announcement to a peer known to hold every chunk (EIP-8529)")
     parser.add_argument("--waggle-push-skips-received", action="store_true",
                         help="WOOF: never push a chunk to a peer that sent it to us (as Lighthouse)")
+    parser.add_argument("--waggle-announce-mode", choices=("all", "random", "stale"), default="all",
+                        help="WOOF: each 50 ms round, announce to every peer told an older have (all), "
+                             "to --waggle-announce-peers random peers even without a change (random), or to "
+                             "at most that many peers told an older have, in turn (stale)")
+    parser.add_argument("--waggle-announce-peers", type=int, default=0,
+                        help="WOOF: peers per announcement round in the random and stale modes")
+    parser.add_argument("--quic-idle-timeout-ms", type=int, default=0,
+                        help="QUIC idle timeout (libp2p-quic's default, 10 s, when 0)")
     parser.add_argument("--woof-wire-stats", action="store_true",
                         help="WOOF: log messages and bytes by type per round, and a 100 ms byte series")
     parser.add_argument("--pcap-classes", nargs="+", choices=sorted(PQ2_CLASSES),
@@ -619,6 +632,9 @@ def main():
     if not (0 <= args.waggle_object_id_bytes <= 256 and args.waggle_send_queue >= 0
             and (args.waggle_header_bytes == 0 or args.waggle_header_bytes >= 2400)):
         parser.error("invalid WOOF wire options")
+    if (args.waggle_announce_mode == "all") != (args.waggle_announce_peers == 0) or not (
+            0 <= args.quic_idle_timeout_ms < 2**32):
+        parser.error("--waggle-announce-peers goes with --waggle-announce-mode random or stale")
     if not (1 <= min(args.copies) and 1 <= args.chunks <= 256 and args.chunks & (args.chunks - 1) == 0
             and 1 <= args.proof_bytes <= 2 * 1024 * 1024 - 1024 and 0 <= args.stagger_ms
             and 0 <= args.aggregator_delay_ms

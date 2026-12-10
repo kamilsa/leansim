@@ -32,8 +32,10 @@ ROUND_SUBNETS = 1 << 16
 CLASSES = ("supernode", "large", "small")
 KINDS = ("announcement", "request", "push", "serve", "header")
 BUCKET_MS = 100
-# Shadow starts each process at 1 s of simulated time; pcap times count from Shadow's epoch.
-PROCESS_START_S = 946684800 + 1
+# Shadow starts each process at 1 s of simulated time. Its packet captures count time from
+# the start of the simulation (older builds: from its epoch, 2000-01-01).
+SHADOW_EPOCH_S = 946684800
+PROCESS_START_S = 1
 SLOT_MS = 12000
 RELEASE_IN_SLOT_MS = 7200
 
@@ -72,6 +74,8 @@ def sent_per_bucket(pcap, ip):
     own = socket.inet_aton(ip)
     out = defaultdict(int)
     for time, data in packets(pcap):
+        if time > SHADOW_EPOCH_S:
+            time -= SHADOW_EPOCH_S
         if data[12:16] == own:
             out[int((time - PROCESS_START_S) * 1000 // BUCKET_MS)] += struct.unpack("!H", data[2:4])[0]
     return out
@@ -80,6 +84,9 @@ def sent_per_bucket(pcap, ip):
 def label(settings):
     arm = "WOOF" if settings.get("waggle_push_window_ms", 250) > 0 else "A&P"
     rule = "skip" if settings.get("waggle_skip_complete_peers") else "no-skip"
+    if settings.get("waggle_announce_mode", "all") != "all":
+        rule = f'{settings["waggle_announce_mode"]}-{settings["waggle_announce_peers"]}' + (
+            "+skip" if rule == "skip" else "")
     return arm, rule
 
 

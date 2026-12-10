@@ -195,6 +195,22 @@ pub(crate) struct WireOptions {
     pub(crate) push_skips_received: bool,
     /// Count messages and bytes by type, per proof and per `SERIES_BUCKET`.
     pub(crate) stats: bool,
+    /// Which peers each announcement round of a proof goes to.
+    pub(crate) announce: AnnounceMode,
+}
+
+/// Which peers a host announces a proof's `have` to, one round per `ANNOUNCE_INTERVAL`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AnnounceMode {
+    /// After `have` changed, every peer that has not been told the current `have`.
+    #[default]
+    All,
+    /// Every round, this many random peers, whether or not `have` changed. Rounds start
+    /// with the first chunk held and stop once every peer is known to hold every chunk.
+    Random(usize),
+    /// Every round, at most this many peers not yet told the current `have`, taken in
+    /// turn; rounds stop once every peer has been told.
+    Stale(usize),
 }
 
 /// Width of the time buckets of the per-type byte series.
@@ -307,6 +323,8 @@ struct Proof {
     slots: Vec<Slot>,
     peers: BTreeMap<PeerId, PeerProof>,
     announce_at: Option<Instant>,
+    /// `AnnounceMode::Stale`: the last peer told, where the next round starts.
+    announce_cursor: Option<PeerId>,
     pull_at: Option<Instant>,
     wire: WireOptions,
     /// Start of the per-type byte series.
@@ -356,6 +374,7 @@ impl Proof {
                 .collect(),
             peers: BTreeMap::new(),
             announce_at: Some(now),
+            announce_cursor: None,
             pull_at: None,
             wire: WireOptions::default(),
             origin: now,
@@ -519,12 +538,80 @@ impl Proof {
         slot.iter_mut().zip(bytes).for_each(|(sum, b)| *sum += b);
     }
 
-    fn announce(&mut self, senders: &Senders, now: Instant) {
+    fn announce(&mut self, senders: &Senders, now: Instant, rng: &mut StdRng) {
         self.announce_at = None;
-        for (&peer, sender) in senders {
-            if !self.send(peer, sender, None, None) {
-                self.announce_at = Some(now + QUEUE_RETRY);
+        match self.wire.announce {
+            AnnounceMode::All => {
+                for (&peer, sender) in senders {
+                    if !self.send(peer, sender, None, None) {
+                        self.announce_at = Some(now + QUEUE_RETRY);
+                    }
+                }
             }
+            AnnounceMode::Random(n) => self.announce_random(senders, now, n, rng),
+            AnnounceMode::Stale(n) => self.announce_stale(senders, now, n),
+        }
+    }
+
+    fn announce_random(&mut self, senders: &Senders, now: Instant, n: usize, rng: &mut StdRng) {
+        let count = self.slots.len();
+        let done = senders
+            .keys()
+            .all(|p| self.peers.get(p).is_some_and(|s| s.known().all(count)));
+        if self.received == 0 || done {
+            return;
+        }
+        let chosen: Vec<PeerId> = senders
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+            .choose_multiple(rng, n)
+            .copied()
+            .collect();
+        for peer in chosen {
+            // Told again even if nothing changed. A full queue just misses this round.
+            self.peers.entry(peer).or_default().announced = None;
+            self.send(peer, &senders[&peer], None, None);
+        }
+        self.announce_at = Some(now + ANNOUNCE_INTERVAL);
+    }
+
+    fn announce_stale(&mut self, senders: &Senders, now: Instant, n: usize) {
+        let count = self.slots.len();
+        let have = self.have;
+        let stale = |proof: &Self, peer: &PeerId| {
+            proof
+                .peers
+                .get(peer)
+                .and_then(|s| s.announced)
+                .unwrap_or_default()
+                != have
+        };
+        // Peers in turn, starting after the last one told.
+        let start = self.announce_cursor;
+        let (after, before): (Vec<_>, Vec<_>) = senders
+            .iter()
+            .map(|(&p, s)| (p, s))
+            .partition(|(p, _)| start.is_some_and(|last| *p > last));
+        let mut told = 0;
+        for (peer, sender) in after.into_iter().chain(before) {
+            if told == n {
+                break;
+            }
+            if !stale(self, &peer) {
+                continue;
+            }
+            // A peer known to hold every chunk is passed over without a message if the
+            // EIP-8529 rule is on; `send` counts it as skipped.
+            let free = self.wire.skip_complete_peers
+                && self.peers.get(&peer).is_some_and(|s| s.known().all(count));
+            if self.send(peer, sender, None, None) && !free {
+                told += 1;
+                self.announce_cursor = Some(peer);
+            }
+        }
+        if senders.keys().any(|p| stale(self, p)) {
+            self.announce_at = Some(now + ANNOUNCE_INTERVAL);
         }
     }
 
@@ -1138,7 +1225,7 @@ impl ProofWaggle {
         let turn = self.oldest_first.then(|| self.first_unfinished());
         for proof in self.proofs.values_mut() {
             if proof.announce_at.is_some_and(|at| now >= at) {
-                proof.announce(&self.senders, now);
+                proof.announce(&self.senders, now, &mut self.rng);
             }
             if proof.pull_at.is_some_and(|at| now >= at)
                 && turn.as_ref().is_none_or(|turn| turn.contains(&proof.key))
@@ -1632,7 +1719,7 @@ mod tests {
             // Either way the peer is told which pieces this host holds.
             while rx.try_recv().is_ok() {}
             proof.peers.get_mut(&asker).unwrap().announced = None;
-            proof.announce(&senders, now);
+            proof.announce(&senders, now, &mut StdRng::seed_from_u64(1));
             let inventory = rx.try_recv().unwrap();
             assert!(inventory.pieces.is_none());
             assert_eq!(inventory.metadata.unwrap()[0], 0b11);
@@ -1762,7 +1849,7 @@ mod tests {
             state.received = Bitmap::decode(&[0b0101], 4).unwrap();
             state.sent = Bitmap::decode(&[0b1010], 4).unwrap();
             proof.peers.entry(peers[3]).or_default();
-            proof.announce(&senders, Instant::now());
+            proof.announce(&senders, Instant::now(), &mut StdRng::seed_from_u64(1));
             let announced: Vec<bool> = receivers
                 .iter()
                 .map(|rx| {
@@ -1777,9 +1864,101 @@ mod tests {
             assert_eq!(proof.stats.announcements_skipped, if skip { 2 } else { 0 });
             assert_eq!(proof.stats.announcements, if skip { 2 } else { 4 });
             // Nothing changed since: a second round tells, and skips, nobody.
-            proof.announce(&senders, Instant::now());
+            proof.announce(&senders, Instant::now(), &mut StdRng::seed_from_u64(1));
             assert_eq!(proof.stats.announcements_skipped, if skip { 2 } else { 0 });
             assert!(receivers.iter().all(async_channel::Receiver::is_empty));
+        }
+    }
+
+    /// Peers that got an announcement (a message with metadata and no chunk), drained.
+    fn announced_to(receivers: &[async_channel::Receiver<ObjectPieces>]) -> Vec<bool> {
+        receivers
+            .iter()
+            .map(|rx| {
+                let mut got = false;
+                while let Ok(message) = rx.try_recv() {
+                    got |= message.pieces.is_none() && message.metadata.is_some();
+                }
+                got
+            })
+            .collect()
+    }
+
+    #[test]
+    fn random_announcing_tells_n_peers_each_round_until_every_peer_is_complete() {
+        let wire = WireOptions {
+            announce: AnnounceMode::Random(2),
+            stats: true,
+            ..WireOptions::default()
+        };
+        let peers: Vec<PeerId> = (0..5).map(|_| PeerId::random()).collect();
+        let (mut proof, senders, receivers, _) = relay_with(wire, &peers);
+        let mut rng = StdRng::seed_from_u64(1);
+        let now = Instant::now();
+        // Nothing changes between rounds, yet each round tells 2 peers again.
+        for round in 1..=3 {
+            proof.announce(&senders, now, &mut rng);
+            assert_eq!(announced_to(&receivers).iter().filter(|&&t| t).count(), 2);
+            assert_eq!(proof.stats.announcements, 2 * round);
+            assert_eq!(proof.announce_at, Some(now + ANNOUNCE_INTERVAL));
+        }
+        // Once every peer is known to hold every chunk, rounds stop.
+        let all = Bitmap::decode(&[0b1111], 4).unwrap();
+        for peer in &peers {
+            proof.peers.entry(*peer).or_default().has = Some(all);
+        }
+        proof.announce(&senders, now, &mut rng);
+        assert!(announced_to(&receivers).iter().all(|&t| !t));
+        assert_eq!(proof.announce_at, None);
+    }
+
+    #[test]
+    fn stale_announcing_tells_at_most_n_untold_peers_per_round_in_turn() {
+        for skip in [false, true] {
+            let wire = WireOptions {
+                announce: AnnounceMode::Stale(2),
+                skip_complete_peers: skip,
+                stats: true,
+                ..WireOptions::default()
+            };
+            let peers: Vec<PeerId> = (0..5).map(|_| PeerId::random()).collect();
+            let (mut proof, senders, receivers, _) = relay_with(wire, &peers);
+            let order: Vec<usize> = senders
+                .keys()
+                .map(|p| peers.iter().position(|q| q == p).unwrap())
+                .collect();
+            // The third peer in key order is complete: with the rule it is passed over.
+            let complete = peers[order[2]];
+            proof.peers.entry(complete).or_default().has =
+                Some(Bitmap::decode(&[0b1111], 4).unwrap());
+            let mut rng = StdRng::seed_from_u64(1);
+            let now = Instant::now();
+            let mut told = vec![0; 5];
+            let mut rounds = 0;
+            loop {
+                proof.announce(&senders, now, &mut rng);
+                rounds += 1;
+                let got = announced_to(&receivers);
+                assert!(got.iter().filter(|&&t| t).count() <= 2);
+                for (i, t) in got.into_iter().enumerate() {
+                    told[i] += usize::from(t);
+                }
+                if proof.announce_at.is_none() {
+                    break;
+                }
+                assert_eq!(proof.announce_at, Some(now + ANNOUNCE_INTERVAL));
+            }
+            // Every stale peer is told exactly once, 2 per round, then rounds stop.
+            let expected: Vec<usize> = (0..5)
+                .map(|i| usize::from(!(skip && peers[i] == complete)))
+                .collect();
+            assert_eq!(told, expected, "skip {skip}");
+            assert_eq!(rounds, if skip { 2 } else { 3 }, "skip {skip}");
+            assert_eq!(proof.stats.announcements_skipped, u64::from(skip));
+            // A new chunk makes every peer stale again; the next round resumes in turn.
+            proof.have.set(2);
+            proof.announce(&senders, now, &mut rng);
+            assert_eq!(announced_to(&receivers).iter().filter(|&&t| t).count(), 2);
         }
     }
 

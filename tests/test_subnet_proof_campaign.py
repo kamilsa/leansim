@@ -365,7 +365,8 @@ class SubnetProofCampaignTest(unittest.TestCase):
         exp = {"subnet_count": 1}
         case = (exp, [], None, [{"subnet": 0, "producer": 0}], [], [[{"subnet": 0, "producer": 0}]])
         on = ["--waggle-object-id-bytes", "48", "--waggle-header-bytes", "2607", "--waggle-send-queue", "1024",
-              "--waggle-skip-complete-peers", "--waggle-push-skips-received", "--woof-wire-stats"]
+              "--waggle-skip-complete-peers", "--waggle-push-skips-received", "--woof-wire-stats",
+              "--waggle-announce-mode", "stale", "--waggle-announce-peers", "6", "--quic-idle-timeout-ms", "300000"]
         for extra, mode, written in ((on, "waggle", True), ([], "waggle", False), (on, "announce_pull", False)):
             args = CAMPAIGN["build_parser"]().parse_args(["out", "--nodes", "16", "--subnets", "1"] + extra)
             with tempfile.TemporaryDirectory() as tmp:
@@ -380,7 +381,10 @@ class SubnetProofCampaignTest(unittest.TestCase):
                     CAMPAIGN["generate"].__globals__["SHADOW"] = original
                 settings = json.loads((path / "proof-settings.json").read_text())
             keys = {"waggle_object_id_bytes": 48, "waggle_header_bytes": 2607, "waggle_send_queue": 1024,
-                    "waggle_skip_complete_peers": True, "waggle_push_skips_received": True, "woof_wire_stats": True}
+                    "waggle_skip_complete_peers": True, "waggle_push_skips_received": True, "woof_wire_stats": True,
+                    "waggle_announce_mode": "stale", "waggle_announce_peers": 6}
             for key, value in keys.items():
                 self.assertEqual(settings.get(key), value if written else None, (key, mode, written))
+            # The QUIC idle timeout applies to every mode.
+            self.assertEqual(settings.get("quic_idle_timeout_ms"), 300000 if extra else None)
             self.assertEqual(settings["round_producers"], [[{"subnet": 0, "producer": 0}]])
