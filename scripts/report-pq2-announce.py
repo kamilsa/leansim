@@ -30,8 +30,8 @@ KINDS = (("announcement", "Announcements", "#e34948"), ("request", "Requests", "
          ("push", "Pushed chunks", "#2a78d6"), ("serve", "Served chunks", "#7fb3ea"),
          ("header", "Headers (signature)", "#898781"))
 CLASSES = ("small", "large", "supernode")
-ORDER = ("no-skip", "skip", "stale-6", "stale-6+skip")
-NAMES = {"no-skip": "All peers", "skip": "All peers + EIP-8529",
+ORDER = ("no-skip", "skip", "cover", "stale-6", "stale-6+skip")
+NAMES = {"no-skip": "All peers", "skip": "All peers + EIP-8529", "cover": "All peers + stricter rule",
          "stale-6": "Stale-6", "stale-6+skip": "Stale-6 + EIP-8529"}
 ARMS = {"WOOF": "WOOF (push 250 ms, request delay 100 ms)",
         "A&P": "Announce and pull (push 0 ms, request delay 0 ms)"}
@@ -258,6 +258,8 @@ almost every 50 ms window brings a new chunk and another round to all 181 peers.
 <li><b>All peers</b>: after <code>have</code> changed, every peer not yet told it (current behaviour, as Lighthouse).</li>
 <li><b>+ EIP-8529</b> (PR 12792 at 1a7fbdc): omit the announcement to a peer known to hold every chunk, known from
 what it announced, what it sent us and what we sent it.</li>
+<li><b>+ stricter rule</b> (the reverted EIP-8529 draft, bb18399; announce and pull only): omit the announcement to a
+peer known to hold every chunk we hold. The producer still pushes each of its chunks to 2 peers.</li>
 <li><b>Stale-6</b>: every 50 ms, at most 6 peers per proof that have not been told the current <code>have</code>,
 in turn from a random first peer; every peer hears the latest <code>have</code> within 31 rounds (1.55 s); idle once
 all are told.</li>
