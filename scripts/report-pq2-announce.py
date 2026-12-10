@@ -9,7 +9,9 @@ REPORT_DIR holds what collect-pq2-announce.py wrote for the same RUN_DIRs
 (pq2-announce.json, small-uplink.csv); the page goes to REPORT_DIR/index.html.
 Bytes are means per host per slot over slots 1-5: the run ends 9.8 s after slot 6's
 first release, before every small host holds every slot-6 proof, so slot 6 counts only
-as holds at the end of the run. Latency is not reported.
+as holds at the end of the run. The only timing reported is when hosts held all 64 proofs
+of a slot. Slot-6 hold counts are cached in REPORT_DIR/slot6-holds.json, keyed by run
+directory name, and read from there when a run directory is not on this machine.
 """
 import csv
 import glob
@@ -35,9 +37,22 @@ ARMS = {"WOOF": "WOOF (push 250 ms, request delay 100 ms)",
         "A&P": "Announce and pull (push 0 ms, request delay 0 ms)"}
 
 
-def slot6_holds(run_dir):
+# Validators per class on the pq-devnet-2 network: 126 supernodes with 500 and one with 416,
+# 30 large hosts with 64, 25 small hosts with 8. Within a class every host has the same
+# count (but the one supernode), so host percentiles are validator percentiles.
+VALIDATORS = {"supernode": 63416, "large": 1920, "small": 200}
+
+
+def run_name(run_dir):
+    run = Path(run_dir)
+    return run.parent.name if run.name.startswith("copies") else run.name
+
+
+def slot6_holds(run_dir, cache):
     """(holds, expected) of slot-6 proofs at the end of the run."""
     run = Path(run_dir)
+    if not run.exists():
+        return tuple(cache[run_name(run_dir)])
     settings = json.loads((run / "proof-settings.json").read_text())
     hosts = len(json.loads((run / "network.json").read_text())["nodes"])
     held = set()
@@ -64,6 +79,8 @@ def main():
     commit = code or subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).parent,
                             capture_output=True, text=True).stdout.strip()
     rows = {}
+    cache_path = out / "slot6-holds.json"
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
     for run, run_dir in zip(runs, run_dirs):
         key = (run["arm"], run["rule"])
         assert run["rule"] in ORDER, f"no announce rule {run['rule']} in this report"
@@ -81,7 +98,15 @@ def main():
         small = [s["classes"]["small"]["pcap"] for s in slots]
         stat["small"]["ip"] = mean(small, lambda p: p["ip_bytes_sent_per_host"]) / 1e6
         stat["small"]["saturated"] = mean(small, lambda p: p["buckets_at_90pct_uplink_share"])
-        stat["slot6"] = slot6_holds(run_dir)
+        stat["slot6"] = slot6_holds(run_dir, cache)
+        cache[run_name(run_dir)] = stat["slot6"]
+        stat["held"] = {c: [s["classes"][c]["held"]["4"] for s in slots] for c in CLASSES}
+        last = run["rounds"][5]["classes"]
+        # Supernodes differ in validators (500 and 416); none missed slot 6 in these runs.
+        assert last["supernode"]["held"]["4"]["reached"] == last["supernode"]["held"]["4"]["hosts"], key
+        stat["slot6_validators"] = sum(
+            VALIDATORS[c] - (last[c]["held"]["4"]["hosts"] - last[c]["held"]["4"]["reached"])
+            * (VALIDATORS[c] // last[c]["held"]["4"]["hosts"]) for c in CLASSES)
         stat["run"] = run_dir
         rows[key] = stat
     series = defaultdict(lambda: defaultdict(list))
@@ -151,6 +176,26 @@ def main():
         return ("<div class=\"table-scroll\"><table><tr><th>Arm</th><th>Class</th><th>Announcements per host per slot</th>"
                 "<th>k = per proof per peer</th><th>MB</th></tr>" + "".join(out_rows) + "</table></div>")
 
+    cache_path.write_text(json.dumps(cache, indent=1, sort_keys=True))
+
+    def held_table():
+        def span(values):
+            lo, hi = min(values) / 1e3, max(values) / 1e3
+            return f"{lo:.1f}" if f"{lo:.1f}" == f"{hi:.1f}" else f"{lo:.1f}–{hi:.1f}"
+        head = ("<tr><th rowspan=\"2\">Arm</th><th rowspan=\"2\">Announce rule</th>"
+                + "".join(f"<th colspan=\"2\">{c} ({VALIDATORS[c]:,} validators)</th>" for c in CLASSES)
+                + "<th rowspan=\"2\">validators holding all 64 slot-6 proofs at run end</th></tr><tr>"
+                + "<th>p50 s</th><th>p95 s</th>" * len(CLASSES) + "</tr>")
+        body = []
+        for k in keys:
+            s = rows[k]
+            cells = "".join(f"<td>{span([h['p50_ms'] for h in s['held'][c]])}</td>"
+                            f"<td>{span([h['p95_ms'] for h in s['held'][c]])}</td>" for c in CLASSES)
+            assert all(h["reached"] == h["hosts"] for c in CLASSES for h in s["held"][c]), k
+            body.append(f"<tr><td>{html.escape(k[0])}</td><td>{html.escape(NAMES[k[1]])}</td>{cells}"
+                        f"<td>{s['slot6_validators']:,} of {sum(VALIDATORS.values()):,}</td></tr>")
+        return f'<div class="table-scroll"><table>{head}{"".join(body)}</table></div>'
+
     sections = []
     for arm, title in ARMS.items():
         if not any(k[0] == arm for k in keys):
@@ -218,6 +263,14 @@ all are told.</li>
 </ul>
 {''.join(sections)}
 
+<h2>When validators held all 64 proofs</h2>
+<p class="caption">Time after the slot's first release (7.2 s into the slot; the slot ends at 4.8 s) at which a host
+held all 4 proofs of all 16 committees, as the median (p50) and 95th percentile (p95) over the hosts of a class. Each
+cell is the range over slots 1-5. Every host of a class runs the same number of validators (but one supernode with
+416), so these are also percentiles over the class's validators; supernodes run 96.8% of all validators. In slots 1-5
+every validator held all 64 proofs in every arm. Proof traffic only: no attestation load.</p>
+{held_table()}
+
 <h2>Method and limits</h2>
 <ul>
 <li>leansim <code>feature/pq2-announce-skip</code>, {html.escape(commit)}; one seed (42) per arm.
@@ -225,7 +278,7 @@ QUIC idle timeout 300 s in every arm, so no host loses a peer (with libp2p-quic'
 dropped about half their peers, and leansim does not redial).</li>
 <li>Every run passes the gate: all 182 hosts report 181 peers in every slot, every host holds every proof of slots
 1-5, and each host's per-type WOOF bytes equal its QUIC stream bytes.</li>
-<li>Slot 6 is cut off by the end of the run (80 s); it appears only as holds at the end. Latency is not reported.</li>
+<li>Slot 6 is cut off by the end of the run (80 s); it appears only as holds at the end.</li>
 <li>Not modelled: attestation traffic, proving and verification CPU time, churn, peer scoring.</li>
 <li>Results are from a simulator with Lighthouse's message sizes and announce rule; they are not a measurement of
 Lighthouse.</li>
