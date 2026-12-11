@@ -13,6 +13,7 @@ Writes REPORT_DIR/index.html and REPORT_DIR/scale.csv.
 import csv
 import html
 import json
+import re
 import subprocess
 import sys
 from collections import defaultdict
@@ -33,6 +34,42 @@ NAMES.update({("A&P", "stale-4+skip+all:supernode"): "A&P stale-4, supernodes al
               ("A&P", "stale-6+skip+all:supernode"): "A&P stale-6, supernodes all peers"})
 SUP_COLOURS = ["#3aa76d", "#1b6b40", "#2a78d6", "#123f80", "#f08c2e"]
 ALL_ARMS = ARMS + [k for k in SUP_ARMS if k not in ARMS]
+# Request caps on small and large hosts (3,712 hosts only): rules named on the fly.
+CAP_RULE = re.compile(r"(stale-\d+)\+skip(\+all:supernode)?(?:\+cap:(\d+|-)/(\d+|-):([a-z/]+))?(\+oldest)?")
+CAP_COLOURS = {"plain": "#3aa76d", "sup": "#1b6b40", "B": "#f08c2e", "P": "#e34948", "BP": "#7b4fc9",
+               "oldest": "#9aa0a6", "control": "#2a78d6"}
+
+
+def cap_parts(key):
+    """(stale rule, supernodes on all peers, total cap, per-peer cap, oldest first) of a capped
+    or oldest-first rule, else None."""
+    m = CAP_RULE.fullmatch(key[1])
+    if key[0] != "A&P" or not m or not (m[3] or m[6]):
+        return None
+    cap = lambda v: None if v in (None, "-") else int(v)
+    return m[1], bool(m[2]), cap(m[3]), cap(m[4]), bool(m[6])
+
+
+def cap_kind(key):
+    _, sup, total, per_peer, oldest = cap_parts(key)
+    if oldest:
+        return "oldest"
+    if not sup:
+        return "control"
+    return ("B" if total else "") + ("P" if per_peer else "")
+
+
+def register(key):
+    """Adds a capped or oldest-first arm to NAMES; other unknown arms stay unknown."""
+    parts = cap_parts(key)
+    if key in NAMES or not parts:
+        return
+    stale, sup, total, per_peer, oldest = parts
+    name = f"A&P {stale}" + (", supernodes all peers" if sup else "")
+    caps = [f"B={total:,}" if total else "", f"P={per_peer}" if per_peer else ""]
+    if any(caps):
+        name += ", cap " + ", ".join(c for c in caps if c)
+    NAMES[key] = name + (", oldest proof first" if oldest else "")
 SCALE_COLOURS = {182: "#9db7d9", 3712: "#1f4e8c"}
 SMALL_UPLINK_BYTES_PER_SLOT = 15e6 / 8 * 12
 # A gap in small-host p95 under this is not called a ranking with one seed (182-host seed
@@ -42,6 +79,7 @@ RESOLVED_MS = 200
 
 def arm_key(run):
     rule = run["rule"].replace("@50ms", "")
+    register((run["arm"], rule))
     return run["arm"], rule
 
 
@@ -69,10 +107,108 @@ def run_metrics(run):
                                  + s["classes"]["supernode"]["bytes_per_host"]["header"]) if waggle else None)
     m["small_sat"] = avg(lambda s: s["classes"]["small"]["pcap"]["buckets_at_90pct_uplink_share"])
     m["small_pcaps"] = slots[0]["classes"]["small"]["pcap"]["hosts"]
+    for c in ("small", "large"):
+        m[f"{c}_req"] = slots[0]["classes"][c].get("requests_per_host")
+        m[f"{c}_timeouts"] = slots[0]["classes"][c].get("request_timeouts_per_host")
+        m[f"{c}_outstanding"] = slots[0]["classes"][c].get("outstanding")
     m["small_serve"] = avg(lambda s: s["classes"]["small"]["bytes_per_host"]["serve"]) if waggle else None
     series = [s["classes"]["small"]["pcap"]["mean_ip_bytes_per_100ms"] for s in slots]
     m["small_series"] = [sum(col) / len(col) for col in zip(*series)]
     return m
+
+
+def arm_order(key):
+    if key in ALL_ARMS:
+        return ALL_ARMS.index(key)
+    return len(ALL_ARMS) + ["B", "P", "BP", "oldest", "control"].index(cap_kind(key))
+
+
+def cap_page(one, figures):
+    """The request-cap section: capped arms against plain stale-4 and supernodes on all peers."""
+    plain, sup = ("A&P", "stale-4+skip"), ("A&P", "stale-4+skip+all:supernode")
+    capped = sorted((k for h, k in one if h == 3712 and cap_parts(k)), key=arm_order)
+    if not capped or (3712, plain) not in one or (3712, sup) not in one:
+        return ""
+    p, s = one[3712, plain], one[3712, sup]
+    arms = [(plain, "plain"), (sup, "sup")] + [(k, cap_kind(k)) for k in capped]
+    figures["cap-p95"] = {"data": [
+        {"type": "bar", "name": NAMES[k], "x": [CLASS_NAMES[c] for c in CLASSES],
+         "y": [one[3712, k][f"{c}_p95"] / 1e3 for c in CLASSES], "marker": {"color": CAP_COLOURS[kind]},
+         "hovertemplate": "%{x}: %{y:.2f} s<extra>" + NAMES[k] + "</extra>"} for k, kind in arms],
+        "layout": {"title": {"text": f"p95 time to all 64 proofs, 3,712 hosts, slot {SLOT}", "font": {"size": 14},
+                             "x": 0},
+                   "barmode": "group", "yaxis": {"title": "s", "rangemode": "tozero"},
+                   "legend": {"orientation": "h", "y": -0.18}, "margin": {"t": 40, "l": 60, "r": 20, "b": 120},
+                   "height": 460}}
+    later = lambda d: f"{abs(d) / 1e3:.2f} s {'later' if d >= 0 else 'sooner'}"
+    verdicts = []
+    for k in capped:
+        m = one[3712, k]
+        if cap_kind(k) == "control":
+            worst = max(CLASSES, key=lambda c: m[f"{c}_p95"] - p[f"{c}_p95"])
+            ok = m["complete"] and m[f"{worst}_p95"] - p[f"{worst}_p95"] <= RESOLVED_MS
+            verdicts.append(
+                f"<li><b>{html.escape(NAMES[k])}</b> (control): against plain stale-4, small hosts "
+                f"{later(m['small_p95'] - p['small_p95'])}, large {later(m['large_p95'] - p['large_p95'])}, "
+                f"supernodes {later(m['supernode_p95'] - p['supernode_p95'])}. "
+                f"<b>{'The caps cost plain stale-4 nothing resolved' if ok else 'The caps slow plain stale-4'}</b>."
+                f"</li>")
+            continue
+        gain = p["supernode_p95"] - m["supernode_p95"]
+        cost = m["small_p95"] - p["small_p95"]
+        ok = gain >= RESOLVED_MS and cost <= RESOLVED_MS and m["complete"]
+        verdicts.append(
+            f"<li><b>{html.escape(NAMES[k])}</b>: supernodes {later(-gain)} than plain stale-4 "
+            f"({fmt_s(p['supernode_p95'])} → {fmt_s(m['supernode_p95'])} s), small hosts {later(cost)} "
+            f"({fmt_s(p['small_p95'])} → {fmt_s(m['small_p95'])} s), large hosts {fmt_s(p['large_p95'])} → "
+            f"{fmt_s(m['large_p95'])} s; every proof delivered: {'yes' if m['complete'] else 'no'}. "
+            f"<b>{'Passes' if ok else 'Fails'}</b>.</li>")
+    num = lambda v: "–" if v is None else f"{v:,.0f}"
+    pct = lambda v: "–" if v is None else f"{v:.0%}"
+    rows = []
+    for k, _ in arms:
+        m = one[3712, k]
+        o = m["small_outstanding"] or {}
+        rows.append(
+            f"<tr><td>{html.escape(NAMES[k])}</td><td>{fmt_s(m['small_p95'])}</td><td>{fmt_s(m['large_p95'])}</td>"
+            f"<td>{fmt_s(m['supernode_p95'])}</td><td>{num(m['small_req'])}</td><td>{num(m['small_timeouts'])}</td>"
+            f"<td>{num(o.get('total', {}).get('mean'))}</td><td>{num(o.get('total', {}).get('p95'))}</td>"
+            f"<td>{num(o.get('total', {}).get('peak_median'))}</td><td>{num(o.get('max_peer', {}).get('p95'))}</td>"
+            f"<td>{fmt_mb(m['small_recv'])}</td><td>{pct(m['small_down'])}</td>"
+            f"<td>{'yes' if m['complete'] else '⚠ no'}</td></tr>")
+    table = ("<div class=\"table-scroll\"><table><tr><th rowspan=2>Arm</th><th colspan=3>p95 s</th>"
+             "<th colspan=8>Small hosts</th><th rowspan=2>Every proof<br>delivered</th></tr>"
+             "<tr><th>Small</th><th>Large</th><th>Super</th><th>Requests</th><th>Timed out</th>"
+             "<th>Outst. mean</th><th>Outst. p95</th><th>Outst. peak</th><th>To one peer p95</th>"
+             "<th>IP MB received</th><th>≥90% down</th></tr>" + "".join(rows) + "</table></div>")
+    caps = [cap_parts(k) for k in capped if cap_kind(k) == "BP"] or [cap_parts(k) for k in capped]
+    total = next((c[2] for c in caps if c[2]), None)
+    per_peer = next((c[3] for c in caps if c[3]), None)
+    po = p["small_outstanding"] or {}
+    basis = ""
+    if po:
+        basis = (f" In plain stale-4, small hosts had {po['total']['p95']:,} requests outstanding at the 95th percentile "
+                 f"of 100 ms samples (mean {po['total']['mean']:,.0f}, typical peak {po['total']['peak_median']:,}) "
+                 f"and at most {po['max_peer']['p95']} to one peer (p95); B = {total:,} and P = {per_peer} were set "
+                 f"from these.")
+    return f"""
+<h2>Request caps on small and large hosts</h2>
+<p>Small hosts lose when supernodes announce to all peers because they request too much at once (see above). Here
+small and large hosts cap their outstanding chunk requests, the ones sent and not yet answered or timed out: at most
+B in total and at most P to any one peer across proofs, on top of the existing limit of one request per peer and proof.
+A request stops counting at its timeout (about 0.54 s), as in Lighthouse. When the budget is short, the proofs the host
+heard of first request first; a chunk a cap held back is asked for on the next 25 ms tick. Supernodes are not capped.
+{basis} "Oldest proof first" is the existing rule that requests only the oldest unfinished proof of each committee,
+with no cap. The control runs plain stale-4 with the caps. Outstanding requests are sampled every 100 ms (the most seen
+in the interval) from the slot's first release until the host holds all 64 proofs. 3,712 hosts, slot {SLOT}, seed 42.
+</p>
+<div class="pickbox"><ul>{"".join(verdicts)}</ul>
+<p class="caption">An arm passes when supernode p95 is at least {RESOLVED_MS / 1000:.1f} s better than plain stale-4,
+small-host p95 is no more than {RESOLVED_MS / 1000:.1f} s worse than plain stale-4, and every host holds every proof.
+One seed: a difference under {RESOLVED_MS / 1000:.1f} s is not resolved.</p></div>
+<div class="chart" id="cap-p95"></div>
+{table}
+"""
 
 
 def fmt_s(ms):
@@ -225,14 +361,14 @@ def main():
         warn += (f"<p><b>Hosts that did not hold all 64 slot-{SLOT} proofs when the 3,712-host runs ended</b> "
                  f"(12.8 s after the slot's first release): "
                  + "; ".join(f"{html.escape(NAMES[k])} on {h:,} hosts ({detail(one[h, k])})"
-                             for h, k in sorted(incomplete, key=lambda e: ALL_ARMS.index(e[1])))
+                             for h, k in sorted(incomplete, key=lambda e: arm_order(e[1])))
                  + ". Their times count as later than every host that did.</p>")
     with (out / "scale.csv").open("w", newline="") as handle:
         writer = csv.writer(handle)
         cols = ["small_p50", "small_p95", "small_ip", "small_sat", "small_ann", "small_serve", "large_p50", "large_p95",
                 "large_quic", "supernode_p50", "supernode_p95", "supernode_quic", "complete"]
         writer.writerow(["arm", "hosts", "seed", *cols])
-        for (hosts, k), entries in sorted(runs.items(), key=lambda e: (e[0][0], ALL_ARMS.index(e[0][1]))):
+        for (hosts, k), entries in sorted(runs.items(), key=lambda e: (e[0][0], arm_order(e[0][1]))):
             for seed, m, _ in sorted(entries, key=lambda e: e[0]):
                 writer.writerow([NAMES[k], hosts, seed, *[m[c] for c in cols]])
     ann_line = ""
@@ -322,6 +458,7 @@ Supernodes: QUIC stream bytes sent, and the part that is announcements and chunk
 {sup_table}
 {why}
 """
+    cap_section = cap_page(one, figures)
     figures_json = json.dumps(figures).replace("</", "<\\/")
     page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -383,6 +520,7 @@ replies outlast the request timeout (see "Supernodes announce to all peers"). N 
 small-host p95 by about 0.1 s).</p></div>
 {warn}
 {sup_section}
+{cap_section}
 <h2>Time to all 64 proofs</h2>
 <p class="caption">Slot {SLOT}: the time after the slot's first release at which a host held all 4 proofs of
 all 16 committees, as a percentile over the class's hosts. The slot ends 4.8 s after the first release.</p>
