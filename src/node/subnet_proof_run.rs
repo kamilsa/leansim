@@ -128,6 +128,10 @@ pub struct Settings {
     /// chunk to its first round (0: 50 ms).
     #[serde(default)]
     waggle_announce_interval_ms: u64,
+    /// WOOF only: hosts that announce to every peer whatever `waggle_announce_mode` says
+    /// (e.g. the supernodes while the others announce stale-N).
+    #[serde(default)]
+    waggle_announce_all_hosts: Vec<u32>,
 }
 
 /// `AnnounceMode` as written in the settings file.
@@ -140,8 +144,13 @@ enum AnnounceSetting {
 }
 
 impl Settings {
-    fn announce_mode(&self) -> anyhow::Result<AnnounceMode> {
+    /// `node_id`'s announce rule: all peers when listed in `waggle_announce_all_hosts`,
+    /// else `waggle_announce_mode`.
+    fn announce_mode(&self, node_id: u32) -> anyhow::Result<AnnounceMode> {
         let n = self.waggle_announce_peers;
+        if self.waggle_announce_all_hosts.contains(&node_id) {
+            return Ok(AnnounceMode::All);
+        }
         match self.waggle_announce_mode {
             AnnounceSetting::All => Ok(AnnounceMode::All),
             _ if n == 0 => anyhow::bail!("waggle_announce_peers must be at least 1"),
@@ -628,7 +637,7 @@ pub(super) fn prepare(key: ProofKey, config: &ExperimentConfig) -> Vec<u8> {
 }
 
 async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
-    let announce_mode = settings.announce_mode()?;
+    let announce_mode = settings.announce_mode(cfg.node_id)?;
     let start = Instant::now();
     let experiment = &cfg.experiment;
     let key = node_keypair(cfg.node_id);
@@ -973,6 +982,7 @@ mod tests {
                 waggle_announce_peers: 0,
                 quic_idle_timeout_ms: 0,
                 waggle_announce_interval_ms: 0,
+                waggle_announce_all_hosts: Vec::new(),
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -1079,7 +1089,8 @@ mod tests {
         assert_eq!(old.roster(), vec![(0, key(0, 7)), (1, later(0, 7))]);
         assert!(!old.waggle_skip_complete_peers && !old.woof_wire_stats);
         assert!(!old.waggle_skip_covering_peers);
-        assert_eq!(old.announce_mode().unwrap(), AnnounceMode::All);
+        assert_eq!(old.announce_mode(7).unwrap(), AnnounceMode::All);
+        assert!(old.waggle_announce_all_hosts.is_empty());
         assert_eq!(old.quic_idle_timeout_ms, 0);
         assert_eq!(old.waggle_announce_interval_ms, 0);
         let mode = |extra: serde_json::Value| {
@@ -1087,7 +1098,7 @@ mod tests {
                 "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
                 "chunks": 64, "producers": [key(0, 7)]});
             value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            serde_json::from_value::<Settings>(value).unwrap().announce_mode()
+            serde_json::from_value::<Settings>(value).unwrap().announce_mode(7)
         };
         assert_eq!(
             mode(serde_json::json!({"waggle_announce_mode": "stale", "waggle_announce_peers": 6}))
@@ -1095,6 +1106,15 @@ mod tests {
             AnnounceMode::Stale(6)
         );
         assert!(mode(serde_json::json!({"waggle_announce_mode": "stale"})).is_err());
+        // Listed hosts announce to every peer; the others keep the stale rule.
+        let mixed: Settings = serde_json::from_value(serde_json::json!({
+            "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 64, "producers": [key(0, 7)], "waggle_announce_mode": "stale",
+            "waggle_announce_peers": 4, "waggle_announce_all_hosts": [7, 9]}))
+        .unwrap();
+        assert_eq!(mixed.announce_mode(7).unwrap(), AnnounceMode::All);
+        assert_eq!(mixed.announce_mode(9).unwrap(), AnnounceMode::All);
+        assert_eq!(mixed.announce_mode(8).unwrap(), AnnounceMode::Stale(4));
         let random: Result<Settings, _> = serde_json::from_value(serde_json::json!({
             "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
             "chunks": 64, "producers": [key(0, 7)], "waggle_announce_mode": "random"}));

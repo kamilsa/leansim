@@ -2,6 +2,7 @@ import json
 import runpy
 import tempfile
 import unittest
+import unittest.mock
 from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -422,6 +423,34 @@ class SubnetProofCampaignTest(unittest.TestCase):
         self.assertTrue(set(sample) <= set(every))
         self.assertEqual(sample, CAMPAIGN["pcap_hosts"](nodes, ["small"], 42, 10))
         self.assertNotEqual(sample, CAMPAIGN["pcap_hosts"](nodes, ["small"], 43, 10))
+
+    def test_announce_all_classes_lists_the_hosts_of_those_classes(self):
+        args = CAMPAIGN["build_parser"]().parse_args(["out", "--pq2-network", "--waggle-announce-mode", "stale",
+                                                      "--waggle-announce-peers", "4",
+                                                      "--waggle-announce-all-classes", "supernode"])
+        case = CAMPAIGN["make_pq2_case"](args, 42, 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a"
+            original = CAMPAIGN["SHADOW"]
+            try:
+                CAMPAIGN["generate"].__globals__["SHADOW"] = {**original, "write_topology": lambda *a: None,
+                                                             "write_shadow_yaml": lambda *a, **k: None,
+                                                             "LEANSIM_BIN_DOCKER": "x"}
+                CAMPAIGN["generate"](path, "waggle", case, args)
+                CAMPAIGN["generate"](Path(tmp) / "g", "gossipsub", case, args)
+            finally:
+                CAMPAIGN["generate"].__globals__["SHADOW"] = original
+            settings = json.loads((path / "proof-settings.json").read_text())
+            gossip = json.loads((Path(tmp) / "g" / "proof-settings.json").read_text())
+        supernodes = [n["node_id"] for n in case[1] if n["class"] == "supernode"]
+        self.assertEqual(settings["waggle_announce_all_hosts"], supernodes)
+        self.assertEqual(len(supernodes), 127)
+        self.assertNotIn("waggle_announce_all_hosts", gossip)
+        # Without the stale mode every host announces to all peers already: refused.
+        argv = ["subnet-proof-campaign.py", "out", "--pq2-network", "--waggle-announce-all-classes", "supernode"]
+        with unittest.mock.patch("sys.argv", argv), unittest.mock.patch("sys.stderr"), \
+                self.assertRaises(SystemExit):
+            CAMPAIGN["main"]()
 
     def test_woof_wire_options_are_written_only_when_asked_for(self):
         exp = {"subnet_count": 1}

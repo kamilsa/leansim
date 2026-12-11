@@ -71,22 +71,34 @@ def packets(path):
                 yield seconds + fraction * frac, data
 
 
-def sent_per_bucket(pcap, ip):
-    """IP bytes the host sent per 100 ms bucket of process time."""
+def ip_per_bucket(pcap, ip):
+    """IP bytes the host sent and received per 100 ms bucket of process time."""
     own = socket.inet_aton(ip)
-    out = defaultdict(int)
+    sent, received = defaultdict(int), defaultdict(int)
     for time, data in packets(pcap):
         if time > SHADOW_EPOCH_S:
             time -= SHADOW_EPOCH_S
+        bucket = int((time - PROCESS_START_S) * 1000 // BUCKET_MS)
         if data[12:16] == own:
-            out[int((time - PROCESS_START_S) * 1000 // BUCKET_MS)] += struct.unpack("!H", data[2:4])[0]
-    return out
+            sent[bucket] += struct.unpack("!H", data[2:4])[0]
+        elif data[16:20] == own:
+            received[bucket] += struct.unpack("!H", data[2:4])[0]
+    return sent, received
 
 
-def label(settings):
+def sent_per_bucket(pcap, ip):
+    """IP bytes the host sent per 100 ms bucket of process time."""
+    return ip_per_bucket(pcap, ip)[0]
+
+
+def label(settings, nodes=None):
     if settings["mode"] == "gossipsub":
         return "GossipSub", "gossipsub"
     arm = "WOOF" if settings.get("waggle_push_window_ms", 250) > 0 else "A&P"
+    if listed := settings.get("waggle_announce_all_hosts"):
+        arm, rule = label({**settings, "waggle_announce_all_hosts": []})
+        classes = sorted({nodes[n]["class"] for n in listed}) if nodes else ["listed"]
+        return arm, f"{rule}+all:{'/'.join(classes)}"
     interval = settings.get("waggle_announce_interval_ms", 0)
     if interval:
         arm, rule = label({**settings, "waggle_announce_interval_ms": 0})
@@ -159,7 +171,7 @@ def read_run(path):
     assert all(len(t) == len(nodes) for t in traffic), f"missing traffic in {path}"
     waggle = settings["mode"] == "waggle"
     assert len(series) == (len(nodes) if waggle else 0), f"woof_series in {path}"
-    arm, rule = label(settings)
+    arm, rule = label(settings, nodes)
     seed = network["experiment"]["geo_seed"]
     out = {"run": path.name, "arm": arm, "rule": rule, "seed": seed, "rounds": [],
            "announce_peers": settings.get("waggle_announce_peers", 0),
@@ -168,11 +180,11 @@ def read_run(path):
            "hops": hop_shares(nodes, network["edges"], settings["round_producers"])}
     copies = len(settings["round_producers"][0]) // network["experiment"]["subnet_count"]
     subnets = range(network["experiment"]["subnet_count"])
-    pcaps = {}
+    pcaps, pcaps_in = {}, {}
     for node in nodes.values():
         pcap = path / "shadow.data" / "hosts" / f"node-{node['node_id']}" / "eth0.pcap"
         if pcap.exists():
-            pcaps[node["node_id"]] = sent_per_bucket(pcap, node["ip"])
+            pcaps[node["node_id"]], pcaps_in[node["node_id"]] = ip_per_bucket(pcap, node["ip"])
     for r in range(rounds):
         producers = settings["round_producers"][r]
         assert set(release[r]) == {(p["subnet"], p["producer"]) for p in producers}, f"round {r} releases"
@@ -220,7 +232,11 @@ def read_run(path):
                 first, last = origin // BUCKET_MS, end // BUCKET_MS
                 per_bucket = [[pcaps[n].get(b, 0) for b in range(first, last)] for n in captured]
                 flat = [v for host in per_bucket for v in host]
+                down_bytes = nodes[captured[0]]["downlink_mbps"] * 1e6 / 8 * BUCKET_MS / 1000
+                flat_in = [pcaps_in[n].get(b, 0) for n in captured for b in range(first, last)]
                 entry["pcap"] = {
+                    "ip_bytes_received_per_host": sum(flat_in) / len(captured),
+                    "buckets_at_90pct_downlink_share": sum(v >= 0.9 * down_bytes for v in flat_in) / len(flat_in),
                     "hosts": len(captured),
                     "window_ms": [origin, end],
                     "ip_bytes_sent_per_host": sum(flat) / len(captured),
