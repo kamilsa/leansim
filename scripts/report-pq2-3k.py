@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """One HTML page: the five proof transports on 3,712 hosts, next to the same arms on 182.
 
-    report-pq2-3k.py REPORT_DIR [--code=TEXT] COLLECT_JSON...
+    report-pq2-3k.py REPORT_DIR [--code=TEXT] [--slots=N] COLLECT_JSON...
 
 Each COLLECT_JSON is a pq2-announce.json from collect-pq2-announce.py. Runs are told apart by
-host count (the run's "hosts") and arm. Every metric is a mean over slots 1-5 of one run (slot
-6 is cut off by the end of the run and counts only as holds at the end). On 182 hosts the
-stale-N arms also show the mean over the sweep's seeds when more than one seed is given.
+host count (the run's "hosts") and arm. Every metric is a mean over the first N slots of one
+run (default 2: the 3,712-host runs have 2 slots, as 6 do not fit in memory; the 182-host runs
+have 6 and only their first 2 count). On 182 hosts the stale-N arms also show the range over
+the sweep's seeds when more than one seed is given.
 Writes REPORT_DIR/index.html and REPORT_DIR/scale.csv.
 """
 import csv
@@ -17,7 +18,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-SLOTS = 5
+SLOTS = 2
 CLASSES = ("small", "large", "supernode")
 CLASS_NAMES = {"small": "Small (15 Mbit/s up)", "large": "Large (50 Mbit/s up)", "supernode": "Supernodes (1 Gbit/s)"}
 # (arm, rule as the collector labels it, with the 50 ms interval suffix dropped)
@@ -50,8 +51,6 @@ def run_metrics(run):
         m[f"{c}_quic"] = avg(lambda s: s["classes"][c]["quic_stream_bytes_per_host"])
         m[f"{c}_ann"] = avg(lambda s: s["classes"][c]["bytes_per_host"]["announcement"]) if waggle else None
         m[f"{c}_hosts"] = slots[0]["classes"][c]["hosts"]
-        last = run["rounds"][SLOTS]["classes"][c]["held"]["4"]
-        m[f"{c}_slot6"] = (last["reached"], last["hosts"])
     m["small_ip"] = avg(lambda s: s["classes"]["small"]["pcap"]["ip_bytes_sent_per_host"])
     m["small_sat"] = avg(lambda s: s["classes"]["small"]["pcap"]["buckets_at_90pct_uplink_share"])
     m["small_pcaps"] = slots[0]["classes"]["small"]["pcap"]["hosts"]
@@ -72,7 +71,9 @@ def fmt_mb(b):
 def main():
     out = Path(sys.argv[1])
     code = next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--code=")), None)
-    paths = [a for a in sys.argv[2:] if not a.startswith("--code=")]
+    global SLOTS
+    SLOTS = int(next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--slots=")), SLOTS))
+    paths = [a for a in sys.argv[2:] if not a.startswith("--")]
     commit = code or subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
                                     cwd=Path(__file__).parent).stdout.strip()
     runs = defaultdict(list)
@@ -138,7 +139,7 @@ def main():
         data.append({"type": "scatter", "mode": "lines", "name": NAMES[k], "x": [j / 10 for j in range(len(s))],
                      "y": [v * 8 * 10 / 1e6 for v in s], "line": {"color": COLOURS[i], "width": 2, "shape": "hv"}})
     figures["series"] = {"data": data, "layout": {
-        "title": {"text": "Small hosts at 3,712 hosts: IP uplink, mean over captured hosts and slots 1-5",
+        "title": {"text": f"Small hosts at 3,712 hosts: IP uplink, mean over captured hosts and slots 1-{SLOTS}",
                   "font": {"size": 14}, "x": 0},
         "xaxis": {"title": "s after the slot's first release"}, "yaxis": {"title": "Mbit/s (100 ms buckets)",
                                                                            "rangemode": "tozero"},
@@ -151,7 +152,7 @@ def main():
 
     def table():
         head = ("<tr><th rowspan=2>Arm</th><th rowspan=2>Hosts</th><th colspan=5>Small</th><th colspan=2>Large</th>"
-                "<th colspan=2>Supernodes</th><th rowspan=2>Slots 1-5<br>complete</th></tr>"
+                f"<th colspan=2>Supernodes</th><th rowspan=2>Slots 1-{SLOTS}<br>complete</th></tr>"
                 "<tr><th>p50 s</th><th>p95 s</th><th>IP MB</th><th>≥90% up</th><th>ann. MB</th>"
                 "<th>p95 s</th><th>QUIC MB</th><th>p95 s</th><th>QUIC MB</th></tr>")
         body = []
@@ -170,18 +171,6 @@ def main():
                             f"{cell(m['large_p95'])}{cell(m['large_quic'], fmt_mb)}"
                             f"{cell(m['supernode_p95'])}{cell(m['supernode_quic'], fmt_mb)}"
                             f"<td>{'yes' if m['complete'] else '⚠ no'}</td></tr>")
-        return f'<div class="table-scroll"><table>{head}{"".join(body)}</table></div>'
-
-    def slot6():
-        head = "<tr><th>Arm</th><th>Hosts</th>" + "".join(f"<th>{CLASS_NAMES[c]}</th>" for c in CLASSES) + "</tr>"
-        body = []
-        for k in keys:
-            for hosts in scales:
-                if (hosts, k) in one:
-                    m = one[hosts, k]
-                    body.append(f"<tr><td>{html.escape(NAMES[k]) if hosts == 182 else ''}</td><td>{hosts:,}</td>"
-                                + "".join(f"<td>{m[c + '_slot6'][0]:,} of {m[c + '_slot6'][1]:,}</td>" for c in CLASSES)
-                                + "</tr>")
         return f'<div class="table-scroll"><table>{head}{"".join(body)}</table></div>'
 
     # Ranking at 3,712 hosts by small-host p95, with gaps under RESOLVED_MS marked.
@@ -214,7 +203,7 @@ def main():
         warn += "<p><b>Missing runs</b>: " + ", ".join(f"{n} on {h:,} hosts" for h, n in missing) + ".</p>"
     incomplete = [(h, NAMES[k]) for (h, k), m in one.items() if not m["complete"]]
     if incomplete:
-        warn += ("<p><b>Some validator missed a proof of slots 1-5</b>: "
+        warn += (f"<p><b>Some validator missed a proof of slots 1-{SLOTS}</b>: "
                  + ", ".join(f"{n} on {h:,} hosts" for h, n in incomplete) + ".</p>")
     with (out / "scale.csv").open("w", newline="") as handle:
         writer = csv.writer(handle)
@@ -252,7 +241,9 @@ ul {{ padding-left: 22px; }}
 <p class="lead">leansim in Shadow, proof traffic only (no attestations), one seed (42). The pq-devnet-2 classes scaled
 ×20.4: 2,590 supernodes (1 Gbit/s), 612 large hosts (50 Mbit/s up, 100 down), 510 small hosts (15 Mbit/s up, 50 down),
 1,338,240 validators, 200 random peers per host (100 dialled, 100 accepted). Next to each arm: the same arm on the
-182-host devnet shape (full mesh, 181 peers). Each slot 64 proofs of 174,600 B, released 7.2–9.0 s into the slot.</p>
+182-host devnet shape (full mesh, 181 peers). Each slot 64 proofs of 174,600 B, released 7.2–9.0 s into the slot.
+All numbers are means over slots 1–{SLOTS} on both sizes: the 3,712-host runs have {SLOTS} slots, because each host
+keeps every proof it has seen (about 18 MiB per host per slot) and 6 slots would need about 520 GiB.</p>
 
 <h2>Result</h2>
 <div class="pickbox">
@@ -264,12 +255,12 @@ small-host p95 by about 0.1 s).</p></div>
 {warn}
 
 <h2>Time to all 64 proofs</h2>
-<p class="caption">Mean over slots 1-5 of the time after the slot's first release at which a host held all 4 proofs of
+<p class="caption">Mean over slots 1-{SLOTS} of the time after the slot's first release at which a host held all 4 proofs of
 all 16 committees, as a percentile over the class's hosts. The slot ends 4.8 s after the first release.</p>
 <div class="grid">{timing}</div>
 
 <h2>Uplink</h2>
-<p class="caption">Per host and slot, mean over slots 1-5. Small hosts: IP bytes from packet captures of {pc} randomly
+<p class="caption">Per host and slot, mean over slots 1-{SLOTS}. Small hosts: IP bytes from packet captures of {pc} randomly
 drawn small hosts at 3,712 hosts (all 25 at 182). Large hosts and supernodes: bytes written to QUIC streams (no
 captures). Announcement and served-chunk bytes are WOOF counters, which GossipSub does not have.</p>
 <div class="grid">{uplink}</div>
@@ -281,14 +272,10 @@ IP MB: small hosts' IP bytes sent per slot; ≥90% up: share of 100 ms intervals
 Also in <code>scale.csv</code>.</p>
 {table()}
 
-<h2>Slot 6 at the end of the run</h2>
-<p class="caption">Hosts holding all 64 slot-6 proofs when the run ended, 9.8 s after slot 6's first release.</p>
-{slot6()}
-
 <h2>Method and limits</h2>
 <ul>
 <li>leansim, {html.escape(commit)}. QUIC idle timeout 300 s in every arm; every run passes the gate: each host keeps all
-its peers in every slot, every host holds every proof of slots 1-5, and on Waggle arms the per-type WOOF bytes equal the
+its peers in every slot, every host holds every proof of every slot, and on Waggle arms the per-type WOOF bytes equal the
 QUIC stream bytes.</li>
 <li>Network: hosts of a class keep the devnet's regions and latencies (ethshadow's location latencies plus the class's
 added latency at each end). The 200-peer graph is random: {hop_line} On 182 hosts every host is one hop from every
@@ -303,6 +290,10 @@ at libp2p's 6 (Lighthouse 3), <code>history_length</code> at libp2p's 5 heartbea
 signed (Lighthouse: anonymous).</li>
 <li>One seed per arm and size; the seed also picks which hosts produce proofs each slot. Producers are drawn in
 proportion to validators, so nearly all are supernodes.</li>
+<li>{SLOTS} slots per 3,712-host run (35 s simulated, so slot {SLOTS}'s 12 s window ends before the run does). Slot 1
+includes start-up effects: on 182 hosts GossipSub's slot 1 is slower than its later slots, so its 182-host numbers here
+differ from a mean over slots 1–5. Memory: 142 GiB with all connections up, about 63 GiB more per slot (each host keeps
+every proof's chunks and per-peer state), under a 330 GiB cap.</li>
 <li>Not modelled: attestation traffic, proving and verification CPU time, churn, peer scoring. A simulator with
 Lighthouse's message sizes, not a measurement of Lighthouse.</li>
 </ul>
