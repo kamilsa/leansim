@@ -223,6 +223,8 @@ def read_run(path):
                 "piggybacked_announcements_per_host": wire["piggybacked_announcements"] / per if waggle else None,
                 "announcements_skipped_per_host": wire["announcements_skipped"] / per if waggle else None,
                 "requests_per_host": wire["requests"] / per if waggle else None,
+                "request_timeouts_per_host": (sum(traffic[r][n].get("woof_push", {}).get("request_timeouts", 0)
+                                                  for n in hosts) / per if waggle else None),
                 "peers_min": min(traffic[r][n]["peers"] for n in hosts),
                 "held": held,
             }

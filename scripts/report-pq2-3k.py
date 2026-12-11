@@ -63,6 +63,8 @@ def run_metrics(run):
     m["small_ip"] = avg(lambda s: s["classes"]["small"]["pcap"]["ip_bytes_sent_per_host"])
     m["small_recv"] = slots[0]["classes"]["small"]["pcap"].get("ip_bytes_received_per_host")
     m["small_down"] = slots[0]["classes"]["small"]["pcap"].get("buckets_at_90pct_downlink_share")
+    m["small_req"] = slots[0]["classes"]["small"].get("requests_per_host")
+    m["small_timeouts"] = slots[0]["classes"]["small"].get("request_timeouts_per_host")
     m["supernode_annhdr"] = (avg(lambda s: s["classes"]["supernode"]["bytes_per_host"]["announcement"]
                                  + s["classes"]["supernode"]["bytes_per_host"]["header"]) if waggle else None)
     m["small_sat"] = avg(lambda s: s["classes"]["small"]["pcap"]["buckets_at_90pct_uplink_share"])
@@ -286,6 +288,22 @@ def main():
                      "delivered</th></tr><tr><th>Small</th><th>Large</th><th>Super</th><th>IP MB sent</th>"
                      "<th>≥90% up</th><th>IP MB received</th><th>≥90% down</th><th>QUIC</th>"
                      "<th>Ann. + header</th></tr>" + "".join(rows) + "</table></div>")
+        why = ""
+        p4, m4 = one.get((3712, ("A&P", "stale-4+skip"))), one.get((3712, ("A&P", "stale-4+skip+all:supernode")))
+        ap = one.get((3712, ("A&P", "skip")))
+        if p4 and m4 and ap and m4["small_timeouts"] is not None and p4["small_timeouts"] is not None:
+            why = f"""<p><b>Why small hosts lose.</b> Not their uplink: it is at 90% or more in
+{m4['small_sat']:.0%} of 100 ms intervals with supernodes on all peers, against {p4['small_sat']:.0%} with stale-4.
+Their downlink fills instead ({fmt_mb(m4['small_recv'])} MB received in the 12 s against {fmt_mb(p4['small_recv'])} MB;
+at 90% or more in {m4['small_down']:.0%} of intervals against {p4['small_down']:.0%}). A host pulls each missing chunk
+from a peer that announced it, one outstanding request per peer and proof, and sends a request again after about 0.54 s
+without the chunk. Told by about 140 supernode peers at once, a small host asks for most of its missing chunks at once:
+64 proofs of 174.6 KB is 11 MB, more than 1.7 s of a 50 Mbit/s downlink, so replies queue past the timeout, the chunks
+are asked for again elsewhere, and both copies arrive. Per small host: {m4['small_req']:,.0f} requests, of which
+{m4['small_timeouts']:,.0f} timed out, for 4,096 chunks needed; with stale-4 {p4['small_req']:,.0f} and
+{p4['small_timeouts']:,.0f}; with all peers announcing to all peers {ap['small_req']:,.0f} and {ap['small_timeouts']:,.0f}.
+Under stale-N a host hears of holders a few at a time, which paces its requests. The same overload, not the small hosts'
+own announcements, is most of why all peers is slow for small hosts.</p>"""
         sup_section = f"""
 <h2>Supernodes announce to all peers</h2>
 <p>The theory: supernodes have a 1 Gbit/s uplink, so they can announce to every peer (still skipping peers known to hold
@@ -302,6 +320,7 @@ no more than {RESOLVED_MS / 1000:.1f} s worse, and every host holds every proof.
 release; ≥90% up/down: share of 100 ms intervals at 90% or more of the 15 Mbit/s uplink or 50 Mbit/s downlink.
 Supernodes: QUIC stream bytes sent, and the part that is announcements and chunk headers (WOOF counters).</p>
 {sup_table}
+{why}
 """
     figures_json = json.dumps(figures).replace("</", "<\\/")
     page = f"""<!doctype html>
@@ -350,8 +369,9 @@ rounds (2.5 s) at N = 4 and 34 rounds (1.7 s) at N = 6.</li>
 <p>In both, a relay waits up to 50 ms after its first chunk of a proof before announcing; producers, and peers that have
 just connected, are told at once. Under EIP-8529's rule, on in every Waggle arm here, a host sends no announcement to a
 peer it knows holds all 64 chunks, and with stale-N such a peer does not count toward N.</p>
-<p>Why it matters: {ann_line}Peers still learn of every holder, only later and spread over time, and the uplink that
-announcements no longer take goes to serving chunks. N = 4 at 50 ms was the pick of the 182-host sweep (12 values of N ×
+<p>Why it matters: {ann_line}Peers still learn of every holder, only later and spread over time. Hearing of holders a
+few at a time also keeps a host from requesting all its missing chunks at once, which on a 50 Mbit/s downlink makes
+replies outlast the request timeout (see "Supernodes announce to all peers"). N = 4 at 50 ms was the pick of the 182-host sweep (12 values of N ×
 4 intervals × 3 seeds); stale-6 is the rule used before the sweep.</p>
 
 <h2>Result</h2>
