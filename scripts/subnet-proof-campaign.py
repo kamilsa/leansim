@@ -37,6 +37,8 @@ def make_case(args, seed, copies):
         # Apply after assigning peers: mixed placement uses the original mesh
         # target when choosing subnet seed connections.
         exp.update(gossipsub_mesh_n_low=low, gossipsub_mesh_n=target, gossipsub_mesh_n_high=high)
+    if heartbeat := getattr(args, "gossip_heartbeat_ms", None):
+        case[0]["gossipsub_heartbeat_interval_ms"] = heartbeat
     return case
 
 
@@ -134,6 +136,9 @@ def make_mixed_case(args, seed, copies):
 # (class, validators per host, hosts), in the order of the validator indices.
 PQ2_VALIDATORS = 65536
 PQ2_GROUPS = [("supernode", 500, 126), ("supernode", 416, 1), ("large", 64, 30), ("small", 8, 25)]
+# The same classes scaled x20.4 to 3,712 hosts (--pq2-hosts 3712). As in the devnet, one supernode
+# runs fewer validators, here so that the 1,338,240 split evenly over 16 committees.
+PQ2_SCALED_GROUPS = [("supernode", 500, 2589), ("supernode", 492, 1), ("large", 64, 612), ("small", 8, 510)]
 # Per class: uplink and downlink in Mbit/s, latency added at each end in ms.
 PQ2_CLASSES = {"supernode": (1000, 1000, 0), "large": (50, 100, 15), "small": (15, 50, 40)}
 # The ethshadow locations the devnet's hosts are spread over, with weights.
@@ -181,6 +186,7 @@ def pq2_producers(nodes, subnets, copies, rounds, seed):
     """Per round, `copies` distinct producers per committee, each drawn by a uniform validator
     index, so a host is drawn in proportion to its validators. Committees are drawn in order."""
     starts = [n["first_validator"] for n in nodes]
+    total = nodes[-1]["first_validator"] + nodes[-1]["validators"]
     rng = random.Random(f"leansim-pq2-producers-{seed}")
     out = []
     for _ in range(rounds):
@@ -188,7 +194,7 @@ def pq2_producers(nodes, subnets, copies, rounds, seed):
         for subnet in range(subnets):
             chosen = []
             while len(chosen) < copies:
-                host = nodes[bisect.bisect_right(starts, rng.randrange(PQ2_VALIDATORS)) - 1]["node_id"]
+                host = nodes[bisect.bisect_right(starts, rng.randrange(total)) - 1]["node_id"]
                 if host not in chosen:
                     chosen.append(host)
             producers += [{"subnet": subnet, "producer": host} for host in chosen]
@@ -196,11 +202,39 @@ def pq2_producers(nodes, subnets, copies, rounds, seed):
     return out
 
 
+def pq2_peer_graph(count, peers, seed):
+    """A random graph on `count` hosts where every host dials `peers` / 2 others and accepts
+    `peers` / 2 dials, each pair connected at most once: a circulant start over a shuffled host
+    order, then random swaps of dial targets (a->b, c->d to a->d, c->b), ten per dial, that keep
+    every host's dials and accepts. Returns the (dialer, target) pairs."""
+    assert peers % 2 == 0 and peers < count
+    rng = random.Random(f"leansim-pq2-peers-{seed}")
+    order = list(range(count))
+    rng.shuffle(order)
+    dials = [(order[i], order[(i + k) % count]) for i in range(count) for k in range(1, peers // 2 + 1)]
+    pairs = {frozenset(d) for d in dials}
+    for _ in range(10 * len(dials)):
+        i, j = rng.randrange(len(dials)), rng.randrange(len(dials))
+        (a, b), (c, d) = dials[i], dials[j]
+        if len({a, b, c, d}) < 4 or frozenset((a, d)) in pairs or frozenset((c, b)) in pairs:
+            continue
+        pairs -= {frozenset((a, b)), frozenset((c, d))}
+        pairs |= {frozenset((a, d)), frozenset((c, b))}
+        dials[i], dials[j] = (a, d), (c, b)
+    return sorted(dials)
+
+
 def make_pq2_case(args, seed, copies):
     """pq-devnet-2's 182 hosts: classes, validators, regions and latencies as gen_config.py and
-    ethshadow build them, connected as a full mesh (Lighthouse's target of 200 peers exceeds 181)."""
+    ethshadow build them, connected as a full mesh (Lighthouse's target of 200 peers exceeds 181).
+
+    With --pq2-hosts 3712 the classes are scaled x20.4 and the hosts form a random graph of
+    --pq2-peers peers each (half dialled, half accepted), Lighthouse's target of 200 by default."""
+    scaled = getattr(args, "pq2_hosts", 182) != 182
+    groups = PQ2_SCALED_GROUPS if scaled else PQ2_GROUPS
+    validators = sum(v * c for _, v, c in groups)
     exp = SHADOW["experiment_defaults"]({
-        "run_id": "pq-subnet-proofs", "validator_count": PQ2_VALIDATORS, "subnet_count": args.subnets,
+        "run_id": "pq-subnet-proofs", "validator_count": validators, "subnet_count": args.subnets,
         "local_aggregators_per_subnet": copies, "geo_seed": seed, "use_geo_latency": False,
         "run_timeout_secs": args.seconds, "aggregate_proof_bytes": args.proof_bytes,
         "gossipsub_mesh_n": 8, "gossipsub_mesh_n_low": 4, "gossipsub_mesh_n_high": 12,
@@ -210,7 +244,7 @@ def make_pq2_case(args, seed, copies):
     })
     SHADOW["validate_experiment"](exp)
     nodes, first = [], 0
-    for class_name, validators, count in PQ2_GROUPS:
+    for class_name, per_host, count in groups:
         up, down, _ = PQ2_CLASSES[class_name]
         for region, in_region in pq2_spread(count):
             for _ in range(in_region):
@@ -218,10 +252,22 @@ def make_pq2_case(args, seed, copies):
                 ip = SHADOW["subnet_ip"](0, i)
                 nodes.append({"node_id": i, "role": "validator", "subnet_id": 0, "ip": ip,
                               "listen_addr": f"/ip4/{ip}/udp/9090/quic-v1", "seed_addrs": [],
-                              "class": class_name, "region": region, "validators": validators,
+                              "class": class_name, "region": region, "validators": per_host,
                               "first_validator": first, "uplink_mbps": up, "downlink_mbps": down})
-                first += validators
-    assert first == PQ2_VALIDATORS and len(nodes) == 182
+                first += per_host
+    assert first == validators and len(nodes) == args.pq2_hosts if scaled else (first == PQ2_VALIDATORS
+                                                                                  and len(nodes) == 182)
+    if scaled:
+        # Hosts share one latency-graph node per (class, region): latency depends only on those.
+        places = sorted({(n["class"], n["region"]) for n in nodes})
+        for n in nodes:
+            n["network_node"] = places.index((n["class"], n["region"]))
+        edges = []
+        for source, target in pq2_peer_graph(len(nodes), args.pq2_peers, seed):
+            nodes[source]["seed_addrs"].append(nodes[target]["listen_addr"])
+            edges.append((min(source, target), max(source, target)))
+        rounds = pq2_producers(nodes, args.subnets, copies, args.rounds, seed)
+        return exp, nodes, None, rounds[0], sorted(edges), rounds
     # Every pair connects once; a coin decides which end dials.
     rng = random.Random(f"leansim-pq2-mesh-{seed}")
     edges = []
@@ -235,7 +281,23 @@ def make_pq2_case(args, seed, copies):
 
 
 def write_pq2_topology(path, nodes):
-    """One graph node per host; every pair, and each host to itself, has a direct edge."""
+    """One graph node per host; every pair, and each host to itself, has a direct edge.
+    Hosts with a `network_node` share one graph node per (class, region) instead."""
+    if nodes and "network_node" in nodes[0]:
+        places = {}
+        for n in nodes:
+            places.setdefault(n["network_node"], n)
+        with path.open("w", encoding="utf-8") as output:
+            output.write("graph [\n  directed 0\n")
+            for i in sorted(places):
+                output.write(f'  node [\n    id {i}\n    label "{places[i]["class"]}-{places[i]["region"]}"\n  ]\n')
+            for i in sorted(places):
+                for j in sorted(places):
+                    if j >= i:
+                        output.write(f'  edge [\n    source {i}\n    target {j}\n'
+                                     f'    latency "{pq2_latency_ms(places[i], places[j])} ms"\n    packet_loss 0.0\n  ]\n')
+            output.write("]\n")
+        return
     with path.open("w", encoding="utf-8") as output:
         output.write("graph [\n  directed 0\n")
         for node in nodes:
@@ -245,6 +307,14 @@ def write_pq2_topology(path, nodes):
                 output.write(f'  edge [\n    source {a["node_id"]}\n    target {b["node_id"]}\n'
                              f'    latency "{pq2_latency_ms(a, b)} ms"\n    packet_loss 0.0\n  ]\n')
         output.write("]\n")
+
+
+def pcap_hosts(nodes, classes, seed, count):
+    """The hosts of `classes`, or `count` of them drawn at random by `seed` when `count` is set."""
+    hosts = [n["node_id"] for n in nodes if n.get("class") in classes]
+    if count and count < len(hosts):
+        hosts = sorted(random.Random(f"leansim-pq2-pcap-{seed}").sample(hosts, count))
+    return hosts
 
 
 def capture_packets(yaml_path, hosts):
@@ -319,7 +389,13 @@ def generate(path, mode, case, args):
     if hosts := faulty_hosts(nodes, producers, exp.get("geo_seed"), getattr(args, "crashes", 0)):
         settings.update(crashing=hosts, crash_ms=crash_ms(args))
     json_write(path / "proof-settings.json", settings)
-    json_write(path / "network.json", {"nodes": nodes, "edges": edges, "experiment": exp})
+    network = {"nodes": nodes, "edges": edges, "experiment": exp}
+    captured = None
+    if classes := getattr(args, "pcap_classes", None):
+        captured = pcap_hosts(nodes, classes, exp.get("geo_seed"), getattr(args, "pcap_hosts", 0))
+        if getattr(args, "pcap_hosts", 0):
+            network["pcap_hosts"] = captured
+    json_write(path / "network.json", network)
     # Physical latency graph, separate from the libp2p overlay.
     if all("region" in n for n in nodes):
         write_pq2_topology(path / "topology.gml", nodes)
@@ -334,8 +410,8 @@ def generate(path, mode, case, args):
     command = f'subnet-proof --settings {shlex.quote(str(path / "proof-settings.json"))}'
     binary = str(getattr(args, "native_binary", None) or SHADOW["LEANSIM_BIN_DOCKER"])
     SHADOW["write_shadow_yaml"](path / "shadow.yaml", nodes, exp, binary, command=command)
-    if classes := getattr(args, "pcap_classes", None):
-        capture_packets(path / "shadow.yaml", [n["node_id"] for n in nodes if n.get("class") in classes])
+    if captured is not None:
+        capture_packets(path / "shadow.yaml", captured)
     for node in nodes:
         del node["config_path"]
 
@@ -549,12 +625,19 @@ def build_parser():
     layout.add_argument("--pq2-network", action="store_true",
                         help="pq-devnet-2's 182 Lighthouse hosts as a full mesh, with producers drawn per "
                              "round in proportion to validators")
+    parser.add_argument("--pq2-hosts", type=int, choices=(182, 3712), default=182,
+                        help="--pq2-network: the devnet's 182 hosts as a full mesh, or its classes scaled "
+                             "x20.4 to 3,712 hosts on a random peer graph")
+    parser.add_argument("--pq2-peers", type=int, default=200,
+                        help="--pq2-hosts 3712: peers per host, half dialled and half accepted")
     parser.add_argument("--subnets", type=int, default=16)
     parser.add_argument("--copies", type=int, nargs="+", default=[1, 2])
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43])
     parser.add_argument("--modes", choices=MODES, nargs="+", default=MODES)
     parser.add_argument("--gossip-mesh", nargs=3, type=int, metavar=("LOW", "TARGET", "HIGH"),
                         help="Override runtime GossipSub mesh degrees without changing seed connections")
+    parser.add_argument("--gossip-heartbeat-ms", type=int,
+                        help="Override the GossipSub heartbeat interval")
     parser.add_argument("--dials", type=int, default=12)
     parser.add_argument("--proof-bytes", type=int, default=200_000)
     parser.add_argument("--chunks", type=int, default=16)
@@ -600,6 +683,8 @@ def build_parser():
                         help="WOOF: log messages and bytes by type per round, and a 100 ms byte series")
     parser.add_argument("--pcap-classes", nargs="+", choices=sorted(PQ2_CLASSES),
                         help="--pq2-network: capture IP and UDP headers on the hosts of these classes")
+    parser.add_argument("--pcap-hosts", type=int, default=0,
+                        help="--pcap-classes: capture on this many of those hosts, drawn by seed (all when 0)")
     parser.add_argument("--withholders", type=float, nargs="?", const=1.0, default=0.0, metavar="PERCENT",
                         help="Waggle arms: this share of the hosts (1%% when no value is given) advertise proofs "
                              "but never send them; producers are never chosen")
@@ -638,6 +723,11 @@ def main():
         parser.error("invalid synthetic network parameters")
     if args.pcap_classes and not args.pq2_network:
         parser.error("--pcap-classes needs --pq2-network")
+    if args.pq2_hosts != 182 and not (args.pq2_network and 2 <= args.pq2_peers < args.pq2_hosts
+                                      and args.pq2_peers % 2 == 0):
+        parser.error("--pq2-hosts 3712 needs --pq2-network and an even --pq2-peers below the host count")
+    if args.pcap_hosts < 0 or (args.gossip_heartbeat_ms is not None and args.gossip_heartbeat_ms < 1):
+        parser.error("invalid --pcap-hosts or --gossip-heartbeat-ms")
     if not (0 <= args.waggle_object_id_bytes <= 256 and args.waggle_send_queue >= 0
             and (args.waggle_header_bytes == 0 or args.waggle_header_bytes >= 2400)):
         parser.error("invalid WOOF wire options")

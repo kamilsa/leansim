@@ -2,13 +2,14 @@
 """Gate for one pq-devnet-2 proof run: check-pq2-run.py RUN_DIR [--expect-skips | --expect-no-skips]
 
 Fails (exit 1) unless:
-- Shadow finished and all 182 hosts report every round, with 181 connected peers;
+- Shadow finished and every host (182, or 3,712 with --pq2-hosts 3712) reports every round,
+  connected to all its peers in network.json (181 in the full mesh);
 - every host holds every proof of every round (64 per round);
-- each host's per-type byte series adds up to its per-round woof_wire bytes, and the
-  WOOF bytes of a round stay below the host's QUIC stream bytes of that round's window
-  (application bytes inside the stream bytes);
+- Waggle arms: each host's per-type byte series adds up to its per-round woof_wire bytes, and
+  the WOOF bytes of a round stay below the host's QUIC stream bytes of that round's window
+  (application bytes inside the stream bytes); GossipSub has no WOOF counters to check;
 - skipped announcements are 0 everywhere (--expect-no-skips) or above 0 (--expect-skips);
-- every small host has a packet capture.
+- every captured host (network.json `pcap_hosts`, else every small host) has a packet capture.
 """
 import json
 import sys
@@ -21,7 +22,7 @@ ROUND_SUBNETS = 1 << 16
 def main():
     path = Path(sys.argv[1])
     expect = sys.argv[2] if len(sys.argv) > 2 else None
-    run = next(path.glob("copies4-seed*-waggle"), path)
+    run = next(path.glob("copies4-seed*-*"), path)
     fails = []
 
     def check(ok, message):
@@ -33,6 +34,12 @@ def main():
     settings = json.loads((run / "proof-settings.json").read_text())
     network = json.loads((run / "network.json").read_text())
     nodes = {n["node_id"]: n for n in network["nodes"]}
+    degree = defaultdict(int)
+    for a, b in network["edges"]:
+        degree[a] += 1
+        degree[b] += 1
+    waggle = settings["mode"] == "waggle"
+    captured = network.get("pcap_hosts") or [n for n, node in nodes.items() if node["class"] == "small"]
     rounds = settings["rounds"]
     traffic = defaultdict(dict)
     series = {}
@@ -48,15 +55,16 @@ def main():
                 series[e["node_id"]] = e["bytes"]
             elif e["event"] == "proof_complete":
                 complete[e["subnet"] // ROUND_SUBNETS].add((e["node_id"], e["subnet"], e["producer"]))
-    check(len(nodes) == 182, f"{len(nodes)} hosts")
+    check(len(nodes) in (182, 3712), f"{len(nodes)} hosts")
     skipped = 0
     for r in range(rounds):
         check(set(traffic[r]) == set(nodes), f"round {r}: {len(traffic[r])} hosts reported")
-        peers = {t["peers"] for t in traffic[r].values()}
-        check(peers == {181}, f"round {r}: peers {sorted(peers)[:5]}")
+        short = sorted(n for n, t in traffic[r].items() if t["peers"] != degree[n])
+        check(not short, f"round {r}: {len(short)} hosts not connected to all their peers, e.g. "
+                         f"{[(n, traffic[r][n]['peers'], degree[n]) for n in short[:3]]}")
         proofs = len((settings.get("round_producers") or [settings["producers"]] * rounds)[r])
         check(len(complete[r]) == proofs * len(nodes), f"round {r}: {len(complete[r])} of {proofs * len(nodes)} holds")
-        for n, t in traffic[r].items():
+        for n, t in traffic[r].items() if waggle else ():
             wire = t.get("woof_wire")
             if wire is None:
                 fails.append(f"round {r} host {n}: no woof_wire")
@@ -64,6 +72,11 @@ def main():
             skipped += wire["announcements_skipped"]
     ratio = []
     for n in nodes:
+        if n in captured:
+            pcap = run / "shadow.data" / "hosts" / f"node-{n}" / "eth0.pcap"
+            check(pcap.exists() and pcap.stat().st_size > 24, f"captured host {n}: no capture")
+        if not waggle:
+            continue
         if n not in series:
             fails.append(f"host {n}: no woof_series")
             continue
@@ -77,9 +90,6 @@ def main():
         check(0 < total_wire <= quic * 1.0001, f"host {n}: WOOF {total_wire} vs QUIC stream {quic}")
         if quic:
             ratio.append(total_wire / quic)
-        if nodes[n]["class"] == "small":
-            pcap = run / "shadow.data" / "hosts" / f"node-{n}" / "eth0.pcap"
-            check(pcap.exists() and pcap.stat().st_size > 24, f"small host {n}: no capture")
     if expect == "--expect-no-skips":
         check(skipped == 0, f"{skipped} skipped announcements with the rule off")
     elif expect == "--expect-skips":

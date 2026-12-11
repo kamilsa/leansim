@@ -4,7 +4,9 @@
   collect-pq2-announce.py OUT RUN_DIR [RUN_DIR ...]
 
 Each RUN_DIR is one case of subnet-proof-campaign.py run with --pq2-network and
---woof-wire-stats. Per run, round (slot) and class (supernode, large, small) it reports:
+--woof-wire-stats (Waggle arms), or a GossipSub case, which has no WOOF counters: its
+per-type bytes, announcements and application series are absent and only QUIC stream bytes,
+IP bytes and hold times are reported. Per run, round (slot) and class it reports:
 
 - uplink bytes per host by message type, as encoded on the Waggle stream (`woof_wire`):
   announcements (alone and carried on a chunk message), requests, pushed chunks, served
@@ -82,6 +84,8 @@ def sent_per_bucket(pcap, ip):
 
 
 def label(settings):
+    if settings["mode"] == "gossipsub":
+        return "GossipSub", "gossipsub"
     arm = "WOOF" if settings.get("waggle_push_window_ms", 250) > 0 else "A&P"
     interval = settings.get("waggle_announce_interval_ms", 0)
     if interval:
@@ -93,6 +97,32 @@ def label(settings):
         base = f'{settings["waggle_announce_mode"]}-{settings["waggle_announce_peers"]}'
         return arm, "+".join([base, *omit])
     return arm, "+".join(omit) or "no-skip"
+
+
+def hop_shares(nodes, edges, round_producers):
+    """Per class: the share of (host, proof) pairs at each hop distance from the proof's
+    producer in the peer graph, over every round's proofs (a producer counts as distance 0)."""
+    adjacent = defaultdict(list)
+    for a, b in edges:
+        adjacent[a].append(b)
+        adjacent[b].append(a)
+    distance = {}
+    counts = {cls: defaultdict(int) for cls in CLASSES}
+    for producers in round_producers:
+        for p in producers:
+            source = p["producer"]
+            if source not in distance:
+                seen = {source: 0}
+                queue = [source]
+                for u in queue:
+                    for v in adjacent[u]:
+                        if v not in seen:
+                            seen[v] = seen[u] + 1
+                            queue.append(v)
+                distance[source] = seen
+            for n, d in distance[source].items():
+                counts[nodes[n]["class"]][d] += 1
+    return {cls: {str(d): c / sum(by.values()) for d, c in sorted(by.items())} for cls, by in counts.items()}
 
 
 def read_run(path):
@@ -121,12 +151,15 @@ def read_run(path):
                 else:
                     completion[round_][node][subnet].append(event["ms"])
     assert all(len(t) == len(nodes) for t in traffic), f"missing traffic in {path}"
-    assert len(series) == len(nodes), f"missing woof_series in {path}"
+    waggle = settings["mode"] == "waggle"
+    assert len(series) == (len(nodes) if waggle else 0), f"woof_series in {path}"
     arm, rule = label(settings)
     seed = network["experiment"]["geo_seed"]
     out = {"run": path.name, "arm": arm, "rule": rule, "seed": seed, "rounds": [],
            "announce_peers": settings.get("waggle_announce_peers", 0),
-           "announce_interval_ms": settings.get("waggle_announce_interval_ms", 0) or 50}
+           "announce_interval_ms": settings.get("waggle_announce_interval_ms", 0) or 50,
+           "hosts": len(nodes), "peers": len(network["edges"]) * 2 // len(nodes),
+           "hops": hop_shares(nodes, network["edges"], settings["round_producers"])}
     copies = len(settings["round_producers"][0]) // network["experiment"]["subnet_count"]
     subnets = range(network["experiment"]["subnet_count"])
     pcaps = {}
@@ -143,7 +176,7 @@ def read_run(path):
         for cls in CLASSES:
             hosts = [n for n, node in nodes.items() if node["class"] == cls]
             wire = defaultdict(int)
-            for n in hosts:
+            for n in hosts if waggle else ():
                 for key, value in traffic[r][n]["woof_wire"].items():
                     wire[key] += value
             per = len(hosts)
@@ -153,7 +186,7 @@ def read_run(path):
                 "push": wire["pushed_chunk_bytes"] / per,
                 "serve": wire["served_chunk_bytes"] / per,
                 "header": wire["header_bytes"] / per,
-            }
+            } if waggle else {}
             held = {}
             for k in (1, copies):
                 at = []
@@ -166,12 +199,12 @@ def read_run(path):
             entry = {
                 "hosts": per,
                 "bytes_per_host": bytes_by_kind,
-                "woof_bytes_per_host": sum(bytes_by_kind.values()),
+                "woof_bytes_per_host": sum(bytes_by_kind.values()) if waggle else None,
                 "quic_stream_bytes_per_host": sum(traffic[r][n]["bytes"] for n in hosts) / per,
-                "announcements_per_host": wire["announcements"] / per,
-                "piggybacked_announcements_per_host": wire["piggybacked_announcements"] / per,
-                "announcements_skipped_per_host": wire["announcements_skipped"] / per,
-                "requests_per_host": wire["requests"] / per,
+                "announcements_per_host": wire["announcements"] / per if waggle else None,
+                "piggybacked_announcements_per_host": wire["piggybacked_announcements"] / per if waggle else None,
+                "announcements_skipped_per_host": wire["announcements_skipped"] / per if waggle else None,
+                "requests_per_host": wire["requests"] / per if waggle else None,
                 "peers_min": min(traffic[r][n]["peers"] for n in hosts),
                 "held": held,
             }
@@ -189,11 +222,16 @@ def read_run(path):
                     "mean_ip_bytes_per_100ms": [sum(col) / len(captured) for col in zip(*per_bucket)],
                     "app_bytes_per_100ms": {
                         kind: [sum((series[n][kind][b] if b < len(series[n][kind]) else 0) for n in captured)
-                               / len(captured) for b in range(first, last)] for kind in KINDS},
+                               / len(captured) for b in range(first, last)] for kind in KINDS} if waggle else {},
                 }
             row["classes"][cls] = entry
         out["rounds"].append(row)
     return out
+
+
+def opt(value, digits=None):
+    """`value` rounded, or "" when the arm has no such counter (GossipSub)."""
+    return "" if value is None else round(value, digits)
 
 
 def pooled(run, cls, getter):
@@ -217,9 +255,9 @@ def main():
             for row in run["rounds"]:
                 for cls, e in row["classes"].items():
                     writer.writerow([run["arm"], run["rule"], run["seed"], row["round"] + 1, cls, e["hosts"],
-                                     *[round(e["bytes_per_host"][k]) for k in KINDS], round(e["woof_bytes_per_host"]),
-                                     round(e["quic_stream_bytes_per_host"]), round(e["announcements_per_host"], 1),
-                                     round(e["announcements_skipped_per_host"], 1), e["held"][1]["p95_ms"],
+                                     *[opt(e["bytes_per_host"].get(k)) for k in KINDS], opt(e["woof_bytes_per_host"]),
+                                     round(e["quic_stream_bytes_per_host"]), opt(e["announcements_per_host"], 1),
+                                     opt(e["announcements_skipped_per_host"], 1), e["held"][1]["p95_ms"],
                                      e["held"][max(e["held"])]["p95_ms"],
                                      round(e["pcap"]["ip_bytes_sent_per_host"]) if "pcap" in e else "",
                                      round(e["pcap"]["buckets_at_90pct_uplink_share"], 3) if "pcap" in e else ""])
@@ -234,14 +272,14 @@ def main():
                     continue
                 for i, ip in enumerate(pcap["mean_ip_bytes_per_100ms"]):
                     writer.writerow([run["arm"], run["rule"], run["seed"], row["round"] + 1, i * BUCKET_MS, round(ip),
-                                     *[round(pcap["app_bytes_per_100ms"][k][i]) for k in KINDS]])
+                                     *[opt(pcap["app_bytes_per_100ms"].get(k, [None] * (i + 1))[i]) for k in KINDS]])
     # Pooled over rounds, per run and class.
     for run in runs:
         for cls in CLASSES:
             print(run["arm"], run["rule"], run["seed"], cls,
-                  "woof B/host/slot %.0f" % pooled(run, cls, lambda e: e["woof_bytes_per_host"]),
-                  "ann %.0f" % pooled(run, cls, lambda e: e["bytes_per_host"]["announcement"]),
-                  "skipped/host %.0f" % pooled(run, cls, lambda e: e["announcements_skipped_per_host"]),
+                  "woof B/host/slot %s" % opt(pooled(run, cls, lambda e: e["woof_bytes_per_host"])),
+                  "ann %s" % opt(pooled(run, cls, lambda e: e["bytes_per_host"].get("announcement"))),
+                  "skipped/host %s" % opt(pooled(run, cls, lambda e: e["announcements_skipped_per_host"])),
                   "hold4 p95 %s" % pooled(run, cls, lambda e: e["held"][max(e["held"])]["p95_ms"]))
     try:
         import matplotlib

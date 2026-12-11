@@ -1343,7 +1343,7 @@ def write_shadow_yaml(path: Path, nodes: list[dict], experiment: dict, binary: s
         lines.extend(
             [
                 f"  node-{node['node_id']}:",
-                f"    network_node_id: {node['node_id']}",
+                f"    network_node_id: {node.get('network_node', node['node_id'])}",
                 f"    ip_addr: {node['ip']}",
                 f'    bandwidth_up: "{node["uplink_mbps"]} Mbit"',
                 f'    bandwidth_down: "{node["downlink_mbps"]} Mbit"',

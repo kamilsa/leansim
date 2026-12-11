@@ -361,6 +361,68 @@ class SubnetProofCampaignTest(unittest.TestCase):
         self.assertEqual(rounds, CAMPAIGN["make_pq2_case"](args, 42, 4)[5])
         self.assertNotEqual(rounds, CAMPAIGN["make_pq2_case"](args, 43, 4)[5])
 
+    def test_scaled_pq2_network_has_the_devnet_classes_x20_on_a_random_200_peer_graph(self):
+        args = CAMPAIGN["build_parser"]().parse_args(["out", "--pq2-network", "--pq2-hosts", "3712", "--rounds", "2",
+                                                      "--seconds", "50"])
+        exp, nodes, _, producers, edges, rounds = CAMPAIGN["make_pq2_case"](args, 42, 4)
+        counts = {}
+        for n in nodes:
+            counts[n["class"], n["validators"]] = counts.get((n["class"], n["validators"]), 0) + 1
+        self.assertEqual(counts, {("supernode", 500): 2589, ("supernode", 492): 1, ("large", 64): 612,
+                                  ("small", 8): 510})
+        self.assertEqual(exp["validator_count"], 1_338_240)
+        address = {n["listen_addr"]: n["node_id"] for n in nodes}
+        accepts = [0] * len(nodes)
+        for n in nodes:
+            self.assertEqual(len(n["seed_addrs"]), 100)
+            for a in n["seed_addrs"]:
+                accepts[address[a]] += 1
+        self.assertEqual(set(accepts), {100})
+        # Each pair at most once, so every host has exactly 200 peers.
+        self.assertEqual(len(edges), len(set(edges)), 3712 * 100)
+        self.assertTrue(all(a < b for a, b in edges))
+        # One latency-graph node per (class, region), shared by its hosts.
+        places = {(n["class"], n["region"]): n["network_node"] for n in nodes}
+        self.assertEqual(len(places), 18)
+        self.assertEqual(sorted(places.values()), list(range(18)))
+        self.assertEqual(edges, CAMPAIGN["make_pq2_case"](args, 42, 4)[4])
+        self.assertNotEqual(edges, CAMPAIGN["make_pq2_case"](args, 43, 4)[4])
+
+    def test_peer_graph_keeps_every_hosts_dials_and_accepts(self):
+        dials = CAMPAIGN["pq2_peer_graph"](60, 10, 7)
+        self.assertEqual(len(dials), 300)
+        self.assertEqual(len({frozenset(d) for d in dials}), 300)
+        for host in range(60):
+            self.assertEqual(sum(a == host for a, _ in dials), 5)
+            self.assertEqual(sum(b == host for _, b in dials), 5)
+        self.assertTrue(all(a != b for a, b in dials))
+        # The swaps leave the circulant start: most hosts' targets are not their ring successors.
+        self.assertNotEqual(dials, CAMPAIGN["pq2_peer_graph"](60, 10, 8))
+
+    def test_scaled_topology_has_one_graph_node_per_class_and_region(self):
+        nodes = [{"node_id": i, "class": c, "region": r, "network_node": k}
+                 for i, (k, c, r) in enumerate([(0, "large", "europe"), (1, "small", "europe"),
+                                                (0, "large", "europe"), (2, "small", "australia")])]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "topology.gml"
+            CAMPAIGN["write_pq2_topology"](path, nodes)
+            text = path.read_text()
+        self.assertEqual(text.count("  node ["), 3)
+        self.assertEqual(text.count("  edge ["), 6)
+        # small Europe to small Australia: 165 + 40 + 40; large Europe to itself: 2 + 15 + 15.
+        self.assertIn('source 1\n    target 2\n    latency "245 ms"', text)
+        self.assertIn('source 0\n    target 0\n    latency "32 ms"', text)
+
+    def test_pcap_hosts_are_a_seeded_sample_only_when_a_count_is_given(self):
+        nodes = [{"node_id": i, "class": "small" if i % 2 else "large"} for i in range(100)]
+        every = CAMPAIGN["pcap_hosts"](nodes, ["small"], 42, 0)
+        self.assertEqual(every, list(range(1, 100, 2)))
+        sample = CAMPAIGN["pcap_hosts"](nodes, ["small"], 42, 10)
+        self.assertEqual(len(sample), 10)
+        self.assertTrue(set(sample) <= set(every))
+        self.assertEqual(sample, CAMPAIGN["pcap_hosts"](nodes, ["small"], 42, 10))
+        self.assertNotEqual(sample, CAMPAIGN["pcap_hosts"](nodes, ["small"], 43, 10))
+
     def test_woof_wire_options_are_written_only_when_asked_for(self):
         exp = {"subnet_count": 1}
         case = (exp, [], None, [{"subnet": 0, "producer": 0}], [], [[{"subnet": 0, "producer": 0}]])
