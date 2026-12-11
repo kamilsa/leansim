@@ -51,6 +51,8 @@ def run_metrics(run):
         m[f"{c}_quic"] = avg(lambda s: s["classes"][c]["quic_stream_bytes_per_host"])
         m[f"{c}_ann"] = avg(lambda s: s["classes"][c]["bytes_per_host"]["announcement"]) if waggle else None
         m[f"{c}_hosts"] = slots[0]["classes"][c]["hosts"]
+        m[f"{c}_missing"] = [s["classes"][c]["held"]["4"]["hosts"] - s["classes"][c]["held"]["4"]["reached"]
+                             for s in slots]
     m["small_ip"] = avg(lambda s: s["classes"]["small"]["pcap"]["ip_bytes_sent_per_host"])
     m["small_sat"] = avg(lambda s: s["classes"]["small"]["pcap"]["buckets_at_90pct_uplink_share"])
     m["small_pcaps"] = slots[0]["classes"]["small"]["pcap"]["hosts"]
@@ -201,10 +203,16 @@ def main():
     warn = ""
     if missing:
         warn += "<p><b>Missing runs</b>: " + ", ".join(f"{n} on {h:,} hosts" for h, n in missing) + ".</p>"
-    incomplete = [(h, NAMES[k]) for (h, k), m in one.items() if not m["complete"]]
+    incomplete = [(h, k) for (h, k), m in one.items() if not m["complete"]]
     if incomplete:
-        warn += (f"<p><b>Some validator missed a proof of slots 1-{SLOTS}</b>: "
-                 + ", ".join(f"{n} on {h:,} hosts" for h, n in incomplete) + ".</p>")
+        def detail(m):
+            return "; ".join(f"{c} " + ", ".join(f"slot {i + 1}: {v}" for i, v in enumerate(m[c + "_missing"]) if v)
+                             for c in CLASSES if any(m[c + "_missing"]))
+        warn += (f"<p><b>Hosts that did not hold all 64 proofs of a slot when the run ended</b> (35 s; slot 1 had "
+                 f"24.8 s after its first release, slot 2 had 12.8 s), by class: "
+                 + "; ".join(f"{html.escape(NAMES[k])} on {h:,} hosts ({detail(one[h, k])})"
+                             for h, k in sorted(incomplete, key=lambda e: ARMS.index(e[1])))
+                 + ". Their times count as later than every host that did.</p>")
     with (out / "scale.csv").open("w", newline="") as handle:
         writer = csv.writer(handle)
         cols = ["small_p50", "small_p95", "small_ip", "small_sat", "small_ann", "small_serve", "large_p50", "large_p95",
@@ -274,9 +282,9 @@ Also in <code>scale.csv</code>.</p>
 
 <h2>Method and limits</h2>
 <ul>
-<li>leansim, {html.escape(commit)}. QUIC idle timeout 300 s in every arm; every run passes the gate: each host keeps all
-its peers in every slot, every host holds every proof of every slot, and on Waggle arms the per-type WOOF bytes equal the
-QUIC stream bytes.</li>
+<li>leansim, {html.escape(commit)}. QUIC idle timeout 300 s in every arm. Every run passes the gate's other checks:
+each host keeps all its peers in every slot, and on Waggle arms the per-type WOOF bytes equal the QUIC stream bytes.
+Hosts that missed proofs are listed under the result.</li>
 <li>Network: hosts of a class keep the devnet's regions and latencies (ethshadow's location latencies plus the class's
 added latency at each end). The 200-peer graph is random: {hop_line} On 182 hosts every host is one hop from every
 producer.</li>
@@ -292,8 +300,9 @@ signed (Lighthouse: anonymous).</li>
 proportion to validators, so nearly all are supernodes.</li>
 <li>{SLOTS} slots per 3,712-host run (35 s simulated, so slot {SLOTS}'s 12 s window ends before the run does). Slot 1
 includes start-up effects: on 182 hosts GossipSub's slot 1 is slower than its later slots, so its 182-host numbers here
-differ from a mean over slots 1–5. Memory: 142 GiB with all connections up, about 63 GiB more per slot (each host keeps
-every proof's chunks and per-peer state), under a 330 GiB cap.</li>
+differ from a mean over slots 1–5. Memory: about 140 GiB with all connections up, then about 63 GiB more per slot in
+the stale arms (each host keeps every proof's chunks and per-peer state). Peaks: stale-4 271 GiB, stale-6 274, A&amp;P all
+peers 308, GossipSub 146, WOOF 393 (WOOF ran under its own 420 GiB cap; the others under 330 GiB).</li>
 <li>Not modelled: attestation traffic, proving and verification CPU time, churn, peer scoring. A simulator with
 Lighthouse's message sizes, not a measurement of Lighthouse.</li>
 </ul>
