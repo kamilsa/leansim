@@ -26,6 +26,13 @@ ARMS = [("GossipSub", "gossipsub"), ("WOOF", "skip"), ("A&P", "skip"), ("A&P", "
 NAMES = {("GossipSub", "gossipsub"): "GossipSub", ("WOOF", "skip"): "WOOF", ("A&P", "skip"): "A&P, all peers",
          ("A&P", "stale-6+skip"): "A&P stale-6", ("A&P", "stale-4+skip"): "A&P stale-4"}
 COLOURS = ["#7b4fc9", "#e34948", "#f08c2e", "#2a78d6", "#3aa76d"]
+# Supernodes announce to every peer, the other classes stale-N (3,712 hosts only).
+SUP_ARMS = [("A&P", "stale-4+skip"), ("A&P", "stale-4+skip+all:supernode"), ("A&P", "stale-6+skip"),
+            ("A&P", "stale-6+skip+all:supernode"), ("A&P", "skip")]
+NAMES.update({("A&P", "stale-4+skip+all:supernode"): "A&P stale-4, supernodes all peers",
+              ("A&P", "stale-6+skip+all:supernode"): "A&P stale-6, supernodes all peers"})
+SUP_COLOURS = ["#3aa76d", "#1b6b40", "#2a78d6", "#123f80", "#f08c2e"]
+ALL_ARMS = ARMS + [k for k in SUP_ARMS if k not in ARMS]
 SCALE_COLOURS = {182: "#9db7d9", 3712: "#1f4e8c"}
 SMALL_UPLINK_BYTES_PER_SLOT = 15e6 / 8 * 12
 # A gap in small-host p95 under this is not called a ranking with one seed (182-host seed
@@ -34,7 +41,7 @@ RESOLVED_MS = 200
 
 
 def arm_key(run):
-    rule = run["rule"].removesuffix("@50ms")
+    rule = run["rule"].replace("@50ms", "")
     return run["arm"], rule
 
 
@@ -54,6 +61,10 @@ def run_metrics(run):
         m[f"{c}_missing"] = [s["classes"][c]["held"]["4"]["hosts"] - s["classes"][c]["held"]["4"]["reached"]
                              for s in slots]
     m["small_ip"] = avg(lambda s: s["classes"]["small"]["pcap"]["ip_bytes_sent_per_host"])
+    m["small_recv"] = slots[0]["classes"]["small"]["pcap"].get("ip_bytes_received_per_host")
+    m["small_down"] = slots[0]["classes"]["small"]["pcap"].get("buckets_at_90pct_downlink_share")
+    m["supernode_annhdr"] = (avg(lambda s: s["classes"]["supernode"]["bytes_per_host"]["announcement"]
+                                 + s["classes"]["supernode"]["bytes_per_host"]["header"]) if waggle else None)
     m["small_sat"] = avg(lambda s: s["classes"]["small"]["pcap"]["buckets_at_90pct_uplink_share"])
     m["small_pcaps"] = slots[0]["classes"]["small"]["pcap"]["hosts"]
     m["small_serve"] = avg(lambda s: s["classes"]["small"]["bytes_per_host"]["serve"]) if waggle else None
@@ -212,14 +223,14 @@ def main():
         warn += (f"<p><b>Hosts that did not hold all 64 slot-{SLOT} proofs when the 3,712-host runs ended</b> "
                  f"(12.8 s after the slot's first release): "
                  + "; ".join(f"{html.escape(NAMES[k])} on {h:,} hosts ({detail(one[h, k])})"
-                             for h, k in sorted(incomplete, key=lambda e: ARMS.index(e[1])))
+                             for h, k in sorted(incomplete, key=lambda e: ALL_ARMS.index(e[1])))
                  + ". Their times count as later than every host that did.</p>")
     with (out / "scale.csv").open("w", newline="") as handle:
         writer = csv.writer(handle)
         cols = ["small_p50", "small_p95", "small_ip", "small_sat", "small_ann", "small_serve", "large_p50", "large_p95",
                 "large_quic", "supernode_p50", "supernode_p95", "supernode_quic", "complete"]
         writer.writerow(["arm", "hosts", "seed", *cols])
-        for (hosts, k), entries in sorted(runs.items(), key=lambda e: (e[0][0], ARMS.index(e[0][1]))):
+        for (hosts, k), entries in sorted(runs.items(), key=lambda e: (e[0][0], ALL_ARMS.index(e[0][1]))):
             for seed, m, _ in sorted(entries, key=lambda e: e[0]):
                 writer.writerow([NAMES[k], hosts, seed, *[m[c] for c in cols]])
     ann_line = ""
@@ -229,8 +240,70 @@ def main():
                     f"announcements with all peers, {fmt_mb(one[3712, s6]['small_ann'])} MB with stale-6 and "
                     f"{fmt_mb(one[3712, s4]['small_ann'])} MB with stale-4, out of a 15 Mbit/s uplink's "
                     f"{SMALL_UPLINK_BYTES_PER_SLOT / 1e6:.1f} MB per 12 s slot. ")
-    figures_json = json.dumps(figures).replace("</", "<\\/")
+    sup_section = ""
     pc = one[3712, keys[0]]["small_pcaps"] if keys else 0
+    sup_keys = [k for k in SUP_ARMS if (3712, k) in one]
+    if any("all:" in k[1] for k in sup_keys):
+        data = []
+        for i, k in enumerate(SUP_ARMS):
+            if (3712, k) in one:
+                data.append({"type": "bar", "name": NAMES[k], "x": [CLASS_NAMES[c] for c in CLASSES],
+                             "y": [one[3712, k][f"{c}_p95"] / 1e3 for c in CLASSES],
+                             "marker": {"color": SUP_COLOURS[i]},
+                             "hovertemplate": "%{x}: %{y:.2f} s<extra>" + NAMES[k] + "</extra>"})
+        figures["sup-p95"] = {"data": data, "layout": {
+            "title": {"text": f"p95 time to all 64 proofs, 3,712 hosts, slot {SLOT}", "font": {"size": 14}, "x": 0},
+            "barmode": "group", "yaxis": {"title": "s", "rangemode": "tozero"},
+            "legend": {"orientation": "h", "y": -0.18}, "margin": {"t": 40, "l": 60, "r": 20, "b": 90}, "height": 420}}
+        verdicts = []
+        for n in (4, 6):
+            plain, mixed = ("A&P", f"stale-{n}+skip"), ("A&P", f"stale-{n}+skip+all:supernode")
+            if (3712, plain) not in one or (3712, mixed) not in one:
+                continue
+            p, m = one[3712, plain], one[3712, mixed]
+            gain = p["supernode_p95"] - m["supernode_p95"]
+            cost = m["small_p95"] - p["small_p95"]
+            holds = gain >= RESOLVED_MS and cost <= RESOLVED_MS and m["complete"]
+            verdicts.append(
+                f"<li><b>Stale-{n}</b>: supernodes {abs(gain) / 1e3:.2f} s {'sooner' if gain >= 0 else 'later'} "
+                f"({fmt_s(p['supernode_p95'])} → {fmt_s(m['supernode_p95'])} s), small hosts {abs(cost) / 1e3:.2f} s "
+                f"{'later' if cost >= 0 else 'sooner'} ({fmt_s(p['small_p95'])} → {fmt_s(m['small_p95'])} s), large hosts "
+                f"{fmt_s(p['large_p95'])} → {fmt_s(m['large_p95'])} s; every proof delivered: "
+                f"{'yes' if m['complete'] else 'no'}. <b>{'The theory holds' if holds else 'The theory does not hold'}"
+                f"</b> by the rule below.</li>")
+        rows = []
+        for k in sup_keys:
+            m = one[3712, k]
+            pct = lambda v: "–" if v is None else f"{v:.0%}"
+            rows.append(f"<tr><td>{html.escape(NAMES[k])}</td><td>{fmt_s(m['small_p95'])}</td>"
+                        f"<td>{fmt_s(m['large_p95'])}</td><td>{fmt_s(m['supernode_p95'])}</td>"
+                        f"<td>{fmt_mb(m['small_ip'])}</td><td>{pct(m['small_sat'])}</td>"
+                        f"<td>{fmt_mb(m['small_recv'])}</td><td>{pct(m['small_down'])}</td>"
+                        f"<td>{fmt_mb(m['supernode_quic'])}</td><td>{fmt_mb(m['supernode_annhdr'])}</td>"
+                        f"<td>{'yes' if m['complete'] else '⚠ no'}</td></tr>")
+        sup_table = ("<div class=\"table-scroll\"><table><tr><th rowspan=2>Arm</th><th colspan=3>p95 s</th>"
+                     "<th colspan=4>Small hosts</th><th colspan=2>Supernodes, MB sent</th><th rowspan=2>Every proof<br>"
+                     "delivered</th></tr><tr><th>Small</th><th>Large</th><th>Super</th><th>IP MB sent</th>"
+                     "<th>≥90% up</th><th>IP MB received</th><th>≥90% down</th><th>QUIC</th>"
+                     "<th>Ann. + header</th></tr>" + "".join(rows) + "</table></div>")
+        sup_section = f"""
+<h2>Supernodes announce to all peers</h2>
+<p>The theory: supernodes have a 1 Gbit/s uplink, so they can announce to every peer (still skipping peers known to hold
+all 64 chunks, EIP-8529) without hurting themselves, while large and small hosts keep stale-N. Supernodes should then
+learn where chunks are about as fast as with all peers, and small hosts keep the light uplink of stale-N. Here the
+2,590 supernodes announce to all peers and the 1,122 other hosts use stale-4 or stale-6, each against the run where every
+host uses that stale rule and the run where every host announces to all peers. 3,712 hosts, slot {SLOT}, seed 42.</p>
+<div class="pickbox"><ul>{"".join(verdicts)}</ul>
+<p class="caption">The theory holds when supernode p95 improves by at least {RESOLVED_MS / 1000:.1f} s, small-host p95 is
+no more than {RESOLVED_MS / 1000:.1f} s worse, and every host holds every proof. One seed: a difference under
+{RESOLVED_MS / 1000:.1f} s is not resolved.</p></div>
+<div class="chart" id="sup-p95"></div>
+<p class="caption">Small hosts' bytes from packet captures of {pc} small hosts, over the 12 s from the slot's first
+release; ≥90% up/down: share of 100 ms intervals at 90% or more of the 15 Mbit/s uplink or 50 Mbit/s downlink.
+Supernodes: QUIC stream bytes sent, and the part that is announcements and chunk headers (WOOF counters).</p>
+{sup_table}
+"""
+    figures_json = json.dumps(figures).replace("</", "<\\/")
     page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Proof transports on a pq-devnet-2-shaped network at 3,712 hosts</title>
@@ -289,7 +362,7 @@ announcements no longer take goes to serving chunks. N = 4 at 50 ms was the pick
 <p class="caption">One seed: a gap under {RESOLVED_MS / 1000:.1f} s is not called a ranking (on 182 hosts, seeds moved
 small-host p95 by about 0.1 s).</p></div>
 {warn}
-
+{sup_section}
 <h2>Time to all 64 proofs</h2>
 <p class="caption">Slot {SLOT}: the time after the slot's first release at which a host held all 4 proofs of
 all 16 committees, as a percentile over the class's hosts. The slot ends 4.8 s after the first release.</p>
