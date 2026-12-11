@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""One HTML page: the five proof transports on 3,712 hosts, next to the same arms on 182.
+
+    report-pq2-3k.py REPORT_DIR [--code=TEXT] COLLECT_JSON...
+
+Each COLLECT_JSON is a pq2-announce.json from collect-pq2-announce.py. Runs are told apart by
+host count (the run's "hosts") and arm. Every metric is a mean over slots 1-5 of one run (slot
+6 is cut off by the end of the run and counts only as holds at the end). On 182 hosts the
+stale-N arms also show the mean over the sweep's seeds when more than one seed is given.
+Writes REPORT_DIR/index.html and REPORT_DIR/scale.csv.
+"""
+import csv
+import html
+import json
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+SLOTS = 5
+CLASSES = ("small", "large", "supernode")
+CLASS_NAMES = {"small": "Small (15 Mbit/s up)", "large": "Large (50 Mbit/s up)", "supernode": "Supernodes (1 Gbit/s)"}
+# (arm, rule as the collector labels it, with the 50 ms interval suffix dropped)
+ARMS = [("GossipSub", "gossipsub"), ("WOOF", "skip"), ("A&P", "skip"), ("A&P", "stale-6+skip"), ("A&P", "stale-4+skip")]
+NAMES = {("GossipSub", "gossipsub"): "GossipSub", ("WOOF", "skip"): "WOOF", ("A&P", "skip"): "A&P, all peers",
+         ("A&P", "stale-6+skip"): "A&P stale-6", ("A&P", "stale-4+skip"): "A&P stale-4"}
+COLOURS = ["#7b4fc9", "#e34948", "#f08c2e", "#2a78d6", "#3aa76d"]
+SCALE_COLOURS = {182: "#9db7d9", 3712: "#1f4e8c"}
+SMALL_UPLINK_BYTES_PER_SLOT = 15e6 / 8 * 12
+# A gap in small-host p95 under this is not called a ranking with one seed (182-host seed
+# spread was ~0.1 s).
+RESOLVED_MS = 200
+
+
+def arm_key(run):
+    rule = run["rule"].removesuffix("@50ms")
+    return run["arm"], rule
+
+
+def run_metrics(run):
+    slots = run["rounds"][:SLOTS]
+    assert len(slots) == SLOTS, run["run"]
+    avg = lambda f: sum(f(s) for s in slots) / SLOTS
+    m = {"complete": all(s["classes"][c]["held"]["4"]["reached"] == s["classes"][c]["held"]["4"]["hosts"]
+                         for s in slots for c in CLASSES)}
+    waggle = run["arm"] != "GossipSub"
+    for c in CLASSES:
+        m[f"{c}_p50"] = avg(lambda s: s["classes"][c]["held"]["4"]["p50_ms"])
+        m[f"{c}_p95"] = avg(lambda s: s["classes"][c]["held"]["4"]["p95_ms"])
+        m[f"{c}_quic"] = avg(lambda s: s["classes"][c]["quic_stream_bytes_per_host"])
+        m[f"{c}_ann"] = avg(lambda s: s["classes"][c]["bytes_per_host"]["announcement"]) if waggle else None
+        m[f"{c}_hosts"] = slots[0]["classes"][c]["hosts"]
+        last = run["rounds"][SLOTS]["classes"][c]["held"]["4"]
+        m[f"{c}_slot6"] = (last["reached"], last["hosts"])
+    m["small_ip"] = avg(lambda s: s["classes"]["small"]["pcap"]["ip_bytes_sent_per_host"])
+    m["small_sat"] = avg(lambda s: s["classes"]["small"]["pcap"]["buckets_at_90pct_uplink_share"])
+    m["small_pcaps"] = slots[0]["classes"]["small"]["pcap"]["hosts"]
+    m["small_serve"] = avg(lambda s: s["classes"]["small"]["bytes_per_host"]["serve"]) if waggle else None
+    series = [s["classes"]["small"]["pcap"]["mean_ip_bytes_per_100ms"] for s in slots]
+    m["small_series"] = [sum(col) / len(col) for col in zip(*series)]
+    return m
+
+
+def fmt_s(ms):
+    return f"{ms / 1000:.2f}"
+
+
+def fmt_mb(b):
+    return "" if b is None else f"{b / 1e6:.2f}"
+
+
+def main():
+    out = Path(sys.argv[1])
+    code = next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--code=")), None)
+    paths = [a for a in sys.argv[2:] if not a.startswith("--code=")]
+    commit = code or subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                                    cwd=Path(__file__).parent).stdout.strip()
+    runs = defaultdict(list)
+    hops = {}
+    for path in paths:
+        for run in json.loads(Path(path).read_text()):
+            key = arm_key(run)
+            assert key in NAMES, f"{run['run']}: no arm {key} on this page"
+            runs[run["hosts"], key].append((run["seed"], run_metrics(run), run))
+            if run["hosts"] == 3712:
+                hops = run["hops"]
+    out.mkdir(parents=True, exist_ok=True)
+    scales = (182, 3712)
+    # One seed per (scale, arm) for the comparison: 42; the 182-host seed mean is shown beside it.
+    one = {}
+    seeds_182 = {}
+    for (hosts, key), entries in runs.items():
+        by_seed = {s: m for s, m, _ in entries}
+        assert 42 in by_seed, f"no seed 42 for {hosts} hosts, {key}"
+        one[hosts, key] = by_seed[42]
+        if hosts == 182 and len(by_seed) > 1:
+            seeds_182[key] = by_seed
+    missing = [(h, NAMES[k]) for h in scales for k in ARMS if (h, k) not in one]
+    keys = [k for k in ARMS if (3712, k) in one]
+    figures = {}
+
+    def bars(fid, metric, title, unit, scale, classes=None, note=None):
+        data = []
+        for hosts in scales:
+            ks = [k for k in keys if (hosts, k) in one]
+            data.append({"type": "bar", "name": f"{hosts:,} hosts", "x": [NAMES[k] for k in ks],
+                         "y": [None if one[hosts, k][metric] is None else one[hosts, k][metric] / scale for k in ks],
+                         "marker": {"color": SCALE_COLOURS[hosts]},
+                         "hovertemplate": "%{x}: %{y:.2f} " + unit + f" ({hosts:,} hosts)<extra></extra>"})
+        layout = {"title": {"text": title, "font": {"size": 14}, "x": 0}, "barmode": "group",
+                  "yaxis": {"title": unit, "rangemode": "tozero"},
+                  "legend": {"orientation": "h", "y": -0.18}, "margin": {"t": 40, "l": 60, "r": 20, "b": 70},
+                  "height": 360}
+        if note:
+            layout["shapes"] = [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "y0": note[0], "y1": note[0],
+                                 "line": {"color": "#888", "dash": "dot", "width": 1}}]
+            layout["annotations"] = [{"xref": "paper", "x": 1, "y": note[0], "text": note[1], "showarrow": False,
+                                      "xanchor": "right", "yanchor": "bottom", "font": {"size": 11, "color": "#666"}}]
+        figures[fid] = {"data": data, "layout": layout}
+        return f'<div class="chart" id="{fid}"></div>'
+
+    timing = "".join(bars(f"p95-{c}", f"{c}_p95", f"{CLASS_NAMES[c]}: p95 time to all 64 proofs", "s", 1e3)
+                     for c in CLASSES) + bars("p50-small", "small_p50", "Small: p50 time to all 64 proofs", "s", 1e3)
+    uplink = "".join([
+        bars("small-ip", "small_ip", "Small: IP bytes sent per slot", "MB", 1e6,
+             note=(SMALL_UPLINK_BYTES_PER_SLOT / 1e6, "15 Mbit/s × 12 s")),
+        bars("small-sat", "small_sat", "Small: share of 100 ms intervals at ≥90% of uplink", "share", 1),
+        bars("small-ann", "small_ann", "Small: announcement bytes per slot (Waggle arms)", "MB", 1e6),
+        bars("small-serve", "small_serve", "Small: served chunk bytes per slot (Waggle arms)", "MB", 1e6),
+        bars("large-quic", "large_quic", "Large: QUIC stream bytes sent per slot", "MB", 1e6),
+        bars("super-quic", "supernode_quic", "Supernodes: QUIC stream bytes sent per slot", "MB", 1e6)])
+    # Small-host uplink over the slot at 3,712 hosts.
+    data = []
+    for i, k in enumerate(ARMS):
+        if (3712, k) not in one:
+            continue
+        s = one[3712, k]["small_series"]
+        data.append({"type": "scatter", "mode": "lines", "name": NAMES[k], "x": [j / 10 for j in range(len(s))],
+                     "y": [v * 8 * 10 / 1e6 for v in s], "line": {"color": COLOURS[i], "width": 2, "shape": "hv"}})
+    figures["series"] = {"data": data, "layout": {
+        "title": {"text": "Small hosts at 3,712 hosts: IP uplink, mean over captured hosts and slots 1-5",
+                  "font": {"size": 14}, "x": 0},
+        "xaxis": {"title": "s after the slot's first release"}, "yaxis": {"title": "Mbit/s (100 ms buckets)",
+                                                                           "rangemode": "tozero"},
+        "shapes": [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "y0": 15, "y1": 15,
+                    "line": {"color": "#888", "dash": "dot", "width": 1}}],
+        "legend": {"orientation": "h", "y": -0.2}, "margin": {"t": 40, "l": 60, "r": 20, "b": 80}, "height": 400}}
+
+    def cell(v, f=fmt_s):
+        return "<td>–</td>" if v is None else f"<td>{f(v)}</td>"
+
+    def table():
+        head = ("<tr><th rowspan=2>Arm</th><th rowspan=2>Hosts</th><th colspan=5>Small</th><th colspan=2>Large</th>"
+                "<th colspan=2>Supernodes</th><th rowspan=2>Slots 1-5<br>complete</th></tr>"
+                "<tr><th>p50 s</th><th>p95 s</th><th>IP MB</th><th>≥90% up</th><th>ann. MB</th>"
+                "<th>p95 s</th><th>QUIC MB</th><th>p95 s</th><th>QUIC MB</th></tr>")
+        body = []
+        for k in keys:
+            for hosts in scales:
+                if (hosts, k) not in one:
+                    continue
+                m = one[hosts, k]
+                extra = ""
+                if hosts == 182 and k in seeds_182:
+                    vals = [v["small_p95"] for v in seeds_182[k].values()]
+                    extra = (f' <span class="rng">({len(vals)} seeds: {fmt_s(min(vals))}–{fmt_s(max(vals))})</span>')
+                body.append(f'<tr class="s{hosts}"><td>{html.escape(NAMES[k]) if hosts == 182 else ""}</td>'
+                            f"<td>{hosts:,}</td>{cell(m['small_p50'])}<td>{fmt_s(m['small_p95'])}{extra}</td>"
+                            f"{cell(m['small_ip'], fmt_mb)}<td>{m['small_sat']:.0%}</td>{cell(m['small_ann'], fmt_mb)}"
+                            f"{cell(m['large_p95'])}{cell(m['large_quic'], fmt_mb)}"
+                            f"{cell(m['supernode_p95'])}{cell(m['supernode_quic'], fmt_mb)}"
+                            f"<td>{'yes' if m['complete'] else '⚠ no'}</td></tr>")
+        return f'<div class="table-scroll"><table>{head}{"".join(body)}</table></div>'
+
+    def slot6():
+        head = "<tr><th>Arm</th><th>Hosts</th>" + "".join(f"<th>{CLASS_NAMES[c]}</th>" for c in CLASSES) + "</tr>"
+        body = []
+        for k in keys:
+            for hosts in scales:
+                if (hosts, k) in one:
+                    m = one[hosts, k]
+                    body.append(f"<tr><td>{html.escape(NAMES[k]) if hosts == 182 else ''}</td><td>{hosts:,}</td>"
+                                + "".join(f"<td>{m[c + '_slot6'][0]:,} of {m[c + '_slot6'][1]:,}</td>" for c in CLASSES)
+                                + "</tr>")
+        return f'<div class="table-scroll"><table>{head}{"".join(body)}</table></div>'
+
+    # Ranking at 3,712 hosts by small-host p95, with gaps under RESOLVED_MS marked.
+    ranked = sorted(keys, key=lambda k: one[3712, k]["small_p95"])
+    rank_items = []
+    for i, k in enumerate(ranked):
+        gap = "" if i == 0 else one[3712, k]["small_p95"] - one[3712, ranked[i - 1]]["small_p95"]
+        note = "" if i == 0 else (f" (+{gap / 1000:.2f} s" + (", not resolved by one seed)" if gap < RESOLVED_MS
+                                                                else ")"))
+        rank_items.append(f"<li><b>{html.escape(NAMES[k])}</b>: {fmt_s(one[3712, k]['small_p95'])} s, "
+                          f"{fmt_mb(one[3712, k]['small_ip'])} MB sent{note}</li>")
+    s4, s6 = ("A&P", "stale-4+skip"), ("A&P", "stale-6+skip")
+    verdict = ""
+    if (3712, s4) in one and (3712, s6) in one and (182, s4) in one and (182, s6) in one:
+        g3 = one[3712, s6]["small_p95"] - one[3712, s4]["small_p95"]
+        g1 = one[182, s6]["small_p95"] - one[182, s4]["small_p95"]
+        b3 = one[3712, s4]["small_ip"] - one[3712, s6]["small_ip"]
+        word = ("holds" if g3 >= RESOLVED_MS else "is not resolved by one seed" if g3 > -RESOLVED_MS else "reverses")
+        verdict = (f"<p><b>Stale-4 against stale-6:</b> small hosts reach all 64 proofs {g3 / 1000:+.2f} s sooner with "
+                   f"stale-4 at 3,712 hosts (182 hosts, seed 42: {g1 / 1000:+.2f} s), for {b3 / 1e6:+.2f} MB sent per slot. "
+                   f"The 182-host result {word} at 3,712 hosts.</p>")
+    hop_line = ""
+    if hops:
+        hop_line = ("Hop distance from a proof's producer, share of (host, proof) pairs: "
+                    + "; ".join(f"{CLASS_NAMES[c].split(' (')[0].lower()} "
+                                + ", ".join(f"{float(v):.1%} at {d}" for d, v in hops[c].items() if d != "0" and v >= 0.0005)
+                                for c in CLASSES) + ".")
+    warn = ""
+    if missing:
+        warn += "<p><b>Missing runs</b>: " + ", ".join(f"{n} on {h:,} hosts" for h, n in missing) + ".</p>"
+    incomplete = [(h, NAMES[k]) for (h, k), m in one.items() if not m["complete"]]
+    if incomplete:
+        warn += ("<p><b>Some validator missed a proof of slots 1-5</b>: "
+                 + ", ".join(f"{n} on {h:,} hosts" for h, n in incomplete) + ".</p>")
+    with (out / "scale.csv").open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        cols = ["small_p50", "small_p95", "small_ip", "small_sat", "small_ann", "small_serve", "large_p50", "large_p95",
+                "large_quic", "supernode_p50", "supernode_p95", "supernode_quic", "complete"]
+        writer.writerow(["arm", "hosts", "seed", *cols])
+        for (hosts, k), entries in sorted(runs.items(), key=lambda e: (e[0][0], ARMS.index(e[0][1]))):
+            for seed, m, _ in sorted(entries, key=lambda e: e[0]):
+                writer.writerow([NAMES[k], hosts, seed, *[m[c] for c in cols]])
+    figures_json = json.dumps(figures).replace("</", "<\\/")
+    pc = one[3712, keys[0]]["small_pcaps"] if keys else 0
+    page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof transports on a pq-devnet-2-shaped network at 3,712 hosts</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+body {{ font: 15px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1d1d1f; background: #fff;
+       max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }}
+h1 {{ font-size: 26px; margin-bottom: 4px; }} h2 {{ font-size: 20px; margin-top: 40px; border-top: 1px solid #ddd; padding-top: 24px; }}
+.lead {{ color: #444; }} .caption {{ color: #555; font-size: 13.5px; }}
+.chart {{ width: 100%; }} .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; }}
+@media (max-width: 800px) {{ .grid {{ grid-template-columns: 1fr; }} }}
+.table-scroll {{ overflow-x: auto; }}
+table {{ border-collapse: collapse; font-size: 13px; margin: 8px 0 16px; }}
+th, td {{ border-bottom: 1px solid #e3e3e3; padding: 4px 8px; text-align: right; white-space: nowrap; }}
+td:first-child {{ text-align: left; font-weight: 600; }}
+th {{ background: #f6f6f6; font-weight: 600; text-align: center; }}
+tr.s3712 td {{ background: #f4f8fd; }}
+.rng {{ color: #888; font-size: 11.5px; font-weight: 400; }}
+.pickbox {{ border: 1px solid #2a78d6; border-radius: 6px; padding: 10px 16px; background: #f4f8fd; }}
+code {{ background: #f3f3f3; padding: 1px 4px; border-radius: 3px; font-size: 13px; }}
+ul {{ padding-left: 22px; }}
+</style></head><body>
+<h1>Proof transports on a pq-devnet-2-shaped network at 3,712 hosts</h1>
+<p class="lead">leansim in Shadow, proof traffic only (no attestations), one seed (42). The pq-devnet-2 classes scaled
+×20.4: 2,590 supernodes (1 Gbit/s), 612 large hosts (50 Mbit/s up, 100 down), 510 small hosts (15 Mbit/s up, 50 down),
+1,338,240 validators, 200 random peers per host (100 dialled, 100 accepted). Next to each arm: the same arm on the
+182-host devnet shape (full mesh, 181 peers). Each slot 64 proofs of 174,600 B, released 7.2–9.0 s into the slot.</p>
+
+<h2>Result</h2>
+<div class="pickbox">
+<p>Small-host p95 time to all 64 proofs at 3,712 hosts, fastest first:</p>
+<ol>{"".join(rank_items)}</ol>
+{verdict}
+<p class="caption">One seed: a gap under {RESOLVED_MS / 1000:.1f} s is not called a ranking (on 182 hosts, seeds moved
+small-host p95 by about 0.1 s).</p></div>
+{warn}
+
+<h2>Time to all 64 proofs</h2>
+<p class="caption">Mean over slots 1-5 of the time after the slot's first release at which a host held all 4 proofs of
+all 16 committees, as a percentile over the class's hosts. The slot ends 4.8 s after the first release.</p>
+<div class="grid">{timing}</div>
+
+<h2>Uplink</h2>
+<p class="caption">Per host and slot, mean over slots 1-5. Small hosts: IP bytes from packet captures of {pc} randomly
+drawn small hosts at 3,712 hosts (all 25 at 182). Large hosts and supernodes: bytes written to QUIC streams (no
+captures). Announcement and served-chunk bytes are WOOF counters, which GossipSub does not have.</p>
+<div class="grid">{uplink}</div>
+<div class="chart" id="series"></div>
+
+<h2>All numbers</h2>
+<p class="caption">Seed 42 on both network sizes; the 182-host stale-N rows also give the range of the sweep's seeds.
+IP MB: small hosts' IP bytes sent per slot; ≥90% up: share of 100 ms intervals at 90% or more of the 15 Mbit/s uplink.
+Also in <code>scale.csv</code>.</p>
+{table()}
+
+<h2>Slot 6 at the end of the run</h2>
+<p class="caption">Hosts holding all 64 slot-6 proofs when the run ended, 9.8 s after slot 6's first release.</p>
+{slot6()}
+
+<h2>Method and limits</h2>
+<ul>
+<li>leansim, {html.escape(commit)}. QUIC idle timeout 300 s in every arm; every run passes the gate: each host keeps all
+its peers in every slot, every host holds every proof of slots 1-5, and on Waggle arms the per-type WOOF bytes equal the
+QUIC stream bytes.</li>
+<li>Network: hosts of a class keep the devnet's regions and latencies (ethshadow's location latencies plus the class's
+added latency at each end). The 200-peer graph is random: {hop_line} On 182 hosts every host is one hop from every
+producer.</li>
+<li>Waggle arms: EIP-8529's rule (no announcement to a peer known to hold every chunk) on in all four; Lighthouse's rule of
+not pushing a chunk back to the peer it came from on. WOOF: producers push to 2 peers, relays push for 250 ms, requests
+after 100 ms. A&amp;P: producers push to 2 peers, no relay push, requests at once. Stale-N: every 50 ms each proof is
+announced to at most N peers not yet told its current <code>have</code>, in turn from a random first peer.</li>
+<li>GossipSub: one 174,600 B message per proof, Lighthouse's default network load: mesh 5 (3–10), outbound minimum 2,
+heartbeat 1 s, no flood publish, IDONTWANT above 1,000 B. Differences from Lighthouse: <code>gossip_lazy</code> stays
+at libp2p's 6 (Lighthouse 3), <code>history_length</code> at libp2p's 5 heartbeats (Lighthouse 12), and messages are
+signed (Lighthouse: anonymous).</li>
+<li>One seed per arm and size; the seed also picks which hosts produce proofs each slot. Producers are drawn in
+proportion to validators, so nearly all are supernodes.</li>
+<li>Not modelled: attestation traffic, proving and verification CPU time, churn, peer scoring. A simulator with
+Lighthouse's message sizes, not a measurement of Lighthouse.</li>
+</ul>
+<script id="figures" type="application/json">{figures_json}</script>
+<script>
+const figures = JSON.parse(document.getElementById('figures').textContent);
+for (const [id, fig] of Object.entries(figures)) {{
+  fig.layout.font = {{family: '-apple-system, Segoe UI, Helvetica, Arial, sans-serif', size: 12}};
+  fig.layout.paper_bgcolor = '#fff'; fig.layout.plot_bgcolor = '#fff';
+  Plotly.newPlot(id, fig.data, fig.layout, {{responsive: true, displaylogo: false}});
+}}
+</script>
+</body></html>
+"""
+    (out / "index.html").write_text(page)
+    print(out / "index.html")
+    for k in ranked:
+        print(NAMES[k], fmt_s(one[3712, k]["small_p95"]), fmt_mb(one[3712, k]["small_ip"]))
+
+
+if __name__ == "__main__":
+    main()

@@ -507,8 +507,9 @@ def read_events(path, rounds, faults=None):
                 assert node == key[1] and key not in release
                 release[key] = event["ms"]
             elif kind == "proof_complete":
-                assert (node, *key) not in completion
-                completion[node, *key] = event["ms"]
+                # GossipSub forgets a message id after its duplicate cache time (libp2p: 60 s), so
+                # a copy that sat in a send queue that long completes the proof again: keep the first.
+                completion[node, *key] = min(completion.get((node, *key), event["ms"]), event["ms"])
     return out
 
 

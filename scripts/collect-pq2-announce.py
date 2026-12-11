@@ -133,7 +133,10 @@ def read_run(path):
     traffic = [dict() for _ in range(rounds)]
     series = {}
     release = [dict() for _ in range(rounds)]
-    completion = [defaultdict(lambda: defaultdict(list)) for _ in range(rounds)]
+    # (host, subnet) -> producer -> first completion. GossipSub completes a proof again when a
+    # copy arrives after its duplicate cache time (libp2p: 60 s); those are counted, not held.
+    completion = [defaultdict(lambda: defaultdict(dict)) for _ in range(rounds)]
+    late_copies = [0] * rounds
     for stdout in (path / "shadow.data" / "hosts").glob("node-*/*.stdout"):
         for line in stdout.read_text().splitlines():
             if not line.startswith('{"'):
@@ -149,7 +152,10 @@ def read_run(path):
                 if kind == "proof_release":
                     release[round_][subnet, event["producer"]] = event["ms"]
                 else:
-                    completion[round_][node][subnet].append(event["ms"])
+                    held = completion[round_][node][subnet]
+                    if event["producer"] in held:
+                        late_copies[round_] += 1
+                    held[event["producer"]] = min(held.get(event["producer"], event["ms"]), event["ms"])
     assert all(len(t) == len(nodes) for t in traffic), f"missing traffic in {path}"
     waggle = settings["mode"] == "waggle"
     assert len(series) == (len(nodes) if waggle else 0), f"woof_series in {path}"
@@ -172,7 +178,7 @@ def read_run(path):
         assert set(release[r]) == {(p["subnet"], p["producer"]) for p in producers}, f"round {r} releases"
         origin = min(release[r].values())
         end = origin + SLOT_MS
-        row = {"round": r, "first_release_ms": origin, "classes": {}}
+        row = {"round": r, "first_release_ms": origin, "classes": {}, "late_copies": late_copies[r]}
         for cls in CLASSES:
             hosts = [n for n, node in nodes.items() if node["class"] == cls]
             wire = defaultdict(int)
@@ -191,9 +197,9 @@ def read_run(path):
             for k in (1, copies):
                 at = []
                 for n in hosts:
-                    times = completion[r][n]
+                    times = {s: sorted(completion[r][n][s].values()) for s in subnets}
                     if all(len(times[s]) >= k for s in subnets):
-                        at.append(max(sorted(times[s])[k - 1] for s in subnets) - origin)
+                        at.append(max(times[s][k - 1] for s in subnets) - origin)
                 held[k] = {"p95_ms": percentile_pop(at, per, .95), "p50_ms": percentile_pop(at, per, .50),
                            "reached": len(at), "hosts": per}
             entry = {
