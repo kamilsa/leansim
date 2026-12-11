@@ -248,7 +248,7 @@ ul {{ padding-left: 22px; }}
 <h1>Proof transports on a pq-devnet-2-shaped network at 3,712 hosts</h1>
 <p class="lead">leansim in Shadow, proof traffic only (no attestations), one seed (42). The pq-devnet-2 classes scaled
 ×20.4: 2,590 supernodes (1 Gbit/s), 612 large hosts (50 Mbit/s up, 100 down), 510 small hosts (15 Mbit/s up, 50 down),
-1,338,240 validators, 200 random peers per host (100 dialled, 100 accepted). Next to each arm: the same arm on the
+200 random peers per host (100 dialled, 100 accepted). Next to each arm: the same arm on the
 182-host devnet shape (full mesh, 181 peers). Each slot 64 proofs of 174,600 B, released 7.2–9.0 s into the slot.
 All numbers are means over slots 1–{SLOTS} on both sizes: the 3,712-host runs have {SLOTS} slots, because each host
 keeps every proof it has seen (about 18 MiB per host per slot) and 6 slots would need about 520 GiB.</p>
@@ -296,8 +296,8 @@ announced to at most N peers not yet told its current <code>have</code>, in turn
 heartbeat 1 s, no flood publish, IDONTWANT above 1,000 B. Differences from Lighthouse: <code>gossip_lazy</code> stays
 at libp2p's 6 (Lighthouse 3), <code>history_length</code> at libp2p's 5 heartbeats (Lighthouse 12), and messages are
 signed (Lighthouse: anonymous).</li>
-<li>One seed per arm and size; the seed also picks which hosts produce proofs each slot. Producers are drawn in
-proportion to validators, so nearly all are supernodes.</li>
+<li>One seed per arm and size; the seed also picks which hosts produce proofs each slot. Nearly all producers
+are supernodes, as on the devnet.</li>
 <li>{SLOTS} slots per 3,712-host run (35 s simulated, so slot {SLOTS}'s 12 s window ends before the run does). Slot 1
 includes start-up effects: on 182 hosts GossipSub's slot 1 is slower than its later slots, so its 182-host numbers here
 differ from a mean over slots 1–5. Memory: about 140 GiB with all connections up, then about 63 GiB more per slot in
