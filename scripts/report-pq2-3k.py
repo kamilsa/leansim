@@ -220,6 +220,13 @@ def main():
         for (hosts, k), entries in sorted(runs.items(), key=lambda e: (e[0][0], ARMS.index(e[0][1]))):
             for seed, m, _ in sorted(entries, key=lambda e: e[0]):
                 writer.writerow([NAMES[k], hosts, seed, *[m[c] for c in cols]])
+    ann_line = ""
+    all_peers = ("A&P", "skip")
+    if (3712, all_peers) in one and (3712, s4) in one and (3712, s6) in one:
+        ann_line = (f"At 3,712 hosts in slot {SLOT}, a small host sent {fmt_mb(one[3712, all_peers]['small_ann'])} MB of "
+                    f"announcements with all peers, {fmt_mb(one[3712, s6]['small_ann'])} MB with stale-6 and "
+                    f"{fmt_mb(one[3712, s4]['small_ann'])} MB with stale-4, out of a 15 Mbit/s uplink's "
+                    f"{SMALL_UPLINK_BYTES_PER_SLOT / 1e6:.1f} MB per 12 s slot. ")
     figures_json = json.dumps(figures).replace("</", "<\\/")
     pc = one[3712, keys[0]]["small_pcaps"] if keys else 0
     page = f"""<!doctype html>
@@ -250,6 +257,27 @@ ul {{ padding-left: 22px; }}
 200 random peers per host (100 dialled, 100 accepted). Next to each arm: the same arm on the
 182-host devnet shape (full mesh, 181 peers). Each slot 64 proofs of 174,600 B, released 7.2–9.0 s into the slot.
 All numbers are from slot {SLOT} alone, on both sizes.</p>
+
+<h2>What stale-N is</h2>
+<p>In announce and pull (A&amp;P), a proof's producer pushes each of its 64 chunks to 2 peers; every other copy moves by
+pull. A host tells its peers which chunks of a proof it holds (its <code>have</code>, one bit per chunk), and a peer
+requests the chunks it lacks from hosts that announced them. The arms differ only in whom a host tells, and when:</p>
+<ul>
+<li><b>All peers</b>: at most 50 ms after a host gets new chunks of a proof, it announces its current <code>have</code>
+to every peer. Each new chunk changes <code>have</code>, so a host repeats this many times per proof, each time to all
+200 peers.</li>
+<li><b>Stale-N</b>: a peer is <i>stale</i> for a proof when the last <code>have</code> this host told it differs from
+the current one. Every 50 ms, for each proof, the host announces to at most N stale peers, going round its peers in a
+fixed order that starts at a random peer for each proof and continues where the last round stopped. It goes quiet once
+no peer is stale; a new chunk makes every peer stale again and the rounds resume. One full pass over 200 peers takes 50
+rounds (2.5 s) at N = 4 and 34 rounds (1.7 s) at N = 6.</li>
+</ul>
+<p>In both, a relay waits up to 50 ms after its first chunk of a proof before announcing; producers, and peers that have
+just connected, are told at once. Under EIP-8529's rule, on in every Waggle arm here, a host sends no announcement to a
+peer it knows holds all 64 chunks, and with stale-N such a peer does not count toward N.</p>
+<p>Why it matters: {ann_line}Peers still learn of every holder, only later and spread over time, and the uplink that
+announcements no longer take goes to serving chunks. N = 4 at 50 ms was the pick of the 182-host sweep (12 values of N ×
+4 intervals × 3 seeds); stale-6 is the rule used before the sweep.</p>
 
 <h2>Result</h2>
 <div class="pickbox">
@@ -288,8 +316,7 @@ added latency at each end). The 200-peer graph is random: {hop_line} On 182 host
 producer.</li>
 <li>Waggle arms: EIP-8529's rule (no announcement to a peer known to hold every chunk) on in all four; Lighthouse's rule of
 not pushing a chunk back to the peer it came from on. WOOF: producers push to 2 peers, relays push for 250 ms, requests
-after 100 ms. A&amp;P: producers push to 2 peers, no relay push, requests at once. Stale-N: every 50 ms each proof is
-announced to at most N peers not yet told its current <code>have</code>, in turn from a random first peer.</li>
+after 100 ms. A&amp;P: producers push to 2 peers, no relay push, requests at once. Stale-N as described at the top.</li>
 <li>GossipSub: one 174,600 B message per proof, Lighthouse's default network load: mesh 5 (3–10), outbound minimum 2,
 heartbeat 1 s, no flood publish, IDONTWANT above 1,000 B. Differences from Lighthouse: <code>gossip_lazy</code> stays
 at libp2p's 6 (Lighthouse 3), <code>history_length</code> at libp2p's 5 heartbeats (Lighthouse 12), and messages are
