@@ -191,8 +191,10 @@ def main():
         g1 = one[182, s6]["small_p95"] - one[182, s4]["small_p95"]
         b3 = one[3712, s4]["small_ip"] - one[3712, s6]["small_ip"]
         word = ("holds" if g3 >= RESOLVED_MS else "is not resolved by one seed" if g3 > -RESOLVED_MS else "reverses")
-        verdict = (f"<p><b>Stale-4 against stale-6:</b> small hosts reach all 64 proofs {g3 / 1000:+.2f} s sooner with "
-                   f"stale-4 at 3,712 hosts (182 hosts, seed 42: {g1 / 1000:+.2f} s), for {b3 / 1e6:+.2f} MB sent per slot. "
+        verdict = (f"<p><b>Stale-4 against stale-6:</b> small hosts reach all 64 proofs {abs(g3) / 1000:.2f} s "
+                   f"{'sooner' if g3 >= 0 else 'later'} with stale-4 at 3,712 hosts (182 hosts, seed 42: "
+                   f"{abs(g1) / 1000:.2f} s {'sooner' if g1 >= 0 else 'later'}), sending {abs(b3) / 1e6:.2f} MB "
+                   f"{'more' if b3 >= 0 else 'less'} per slot. "
                    f"The 182-host result {word} at 3,712 hosts.</p>")
     hop_line = ""
     if hops:
