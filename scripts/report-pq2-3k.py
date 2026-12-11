@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """One HTML page: the five proof transports on 3,712 hosts, next to the same arms on 182.
 
-    report-pq2-3k.py REPORT_DIR [--code=TEXT] [--slots=N] COLLECT_JSON...
+    report-pq2-3k.py REPORT_DIR [--code=TEXT] [--slot=N] COLLECT_JSON...
 
 Each COLLECT_JSON is a pq2-announce.json from collect-pq2-announce.py. Runs are told apart by
-host count (the run's "hosts") and arm. Every metric is a mean over the first N slots of one
-run (default 2: the 3,712-host runs have 2 slots, as 6 do not fit in memory; the 182-host runs
-have 6 and only their first 2 count). On 182 hosts the stale-N arms also show the range over
+host count (the run's "hosts") and arm. Every metric is from slot N of one run alone (default 2:
+the 3,712-host runs have 2 slots, as 6 do not fit in memory, and slot 1 carries start-up
+effects; the 182-host runs have 6 and are read at the same slot). On 182 hosts the stale-N arms also show the range over
 the sweep's seeds when more than one seed is given.
 Writes REPORT_DIR/index.html and REPORT_DIR/scale.csv.
 """
@@ -18,7 +18,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-SLOTS = 2
+SLOT = 2
 CLASSES = ("small", "large", "supernode")
 CLASS_NAMES = {"small": "Small (15 Mbit/s up)", "large": "Large (50 Mbit/s up)", "supernode": "Supernodes (1 Gbit/s)"}
 # (arm, rule as the collector labels it, with the 50 ms interval suffix dropped)
@@ -39,9 +39,9 @@ def arm_key(run):
 
 
 def run_metrics(run):
-    slots = run["rounds"][:SLOTS]
-    assert len(slots) == SLOTS, run["run"]
-    avg = lambda f: sum(f(s) for s in slots) / SLOTS
+    assert len(run["rounds"]) >= SLOT, run["run"]
+    slots = [run["rounds"][SLOT - 1]]
+    avg = lambda f: f(slots[0])
     m = {"complete": all(s["classes"][c]["held"]["4"]["reached"] == s["classes"][c]["held"]["4"]["hosts"]
                          for s in slots for c in CLASSES)}
     waggle = run["arm"] != "GossipSub"
@@ -73,8 +73,8 @@ def fmt_mb(b):
 def main():
     out = Path(sys.argv[1])
     code = next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--code=")), None)
-    global SLOTS
-    SLOTS = int(next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--slots=")), SLOTS))
+    global SLOT
+    SLOT = int(next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--slot=")), SLOT))
     paths = [a for a in sys.argv[2:] if not a.startswith("--")]
     commit = code or subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
                                     cwd=Path(__file__).parent).stdout.strip()
@@ -141,7 +141,7 @@ def main():
         data.append({"type": "scatter", "mode": "lines", "name": NAMES[k], "x": [j / 10 for j in range(len(s))],
                      "y": [v * 8 * 10 / 1e6 for v in s], "line": {"color": COLOURS[i], "width": 2, "shape": "hv"}})
     figures["series"] = {"data": data, "layout": {
-        "title": {"text": f"Small hosts at 3,712 hosts: IP uplink, mean over captured hosts and slots 1-{SLOTS}",
+        "title": {"text": f"Small hosts at 3,712 hosts: IP uplink in slot {SLOT}, mean over captured hosts",
                   "font": {"size": 14}, "x": 0},
         "xaxis": {"title": "s after the slot's first release"}, "yaxis": {"title": "Mbit/s (100 ms buckets)",
                                                                            "rangemode": "tozero"},
@@ -154,7 +154,7 @@ def main():
 
     def table():
         head = ("<tr><th rowspan=2>Arm</th><th rowspan=2>Hosts</th><th colspan=5>Small</th><th colspan=2>Large</th>"
-                f"<th colspan=2>Supernodes</th><th rowspan=2>Slots 1-{SLOTS}<br>complete</th></tr>"
+                f"<th colspan=2>Supernodes</th><th rowspan=2>Slot {SLOT}<br>complete</th></tr>"
                 "<tr><th>p50 s</th><th>p95 s</th><th>IP MB</th><th>≥90% up</th><th>ann. MB</th>"
                 "<th>p95 s</th><th>QUIC MB</th><th>p95 s</th><th>QUIC MB</th></tr>")
         body = []
@@ -206,10 +206,9 @@ def main():
     incomplete = [(h, k) for (h, k), m in one.items() if not m["complete"]]
     if incomplete:
         def detail(m):
-            return "; ".join(f"{c} " + ", ".join(f"slot {i + 1}: {v}" for i, v in enumerate(m[c + "_missing"]) if v)
-                             for c in CLASSES if any(m[c + "_missing"]))
-        warn += (f"<p><b>Hosts that did not hold all 64 proofs of a slot when the run ended</b> (35 s; slot 1 had "
-                 f"24.8 s after its first release, slot 2 had 12.8 s), by class: "
+            return ", ".join(f"{m[c + '_missing'][0]} {c}" for c in CLASSES if m[c + "_missing"][0])
+        warn += (f"<p><b>Hosts that did not hold all 64 slot-{SLOT} proofs when the 3,712-host runs ended</b> "
+                 f"(12.8 s after the slot's first release): "
                  + "; ".join(f"{html.escape(NAMES[k])} on {h:,} hosts ({detail(one[h, k])})"
                              for h, k in sorted(incomplete, key=lambda e: ARMS.index(e[1])))
                  + ". Their times count as later than every host that did.</p>")
@@ -250,8 +249,7 @@ ul {{ padding-left: 22px; }}
 ×20.4: 2,590 supernodes (1 Gbit/s), 612 large hosts (50 Mbit/s up, 100 down), 510 small hosts (15 Mbit/s up, 50 down),
 200 random peers per host (100 dialled, 100 accepted). Next to each arm: the same arm on the
 182-host devnet shape (full mesh, 181 peers). Each slot 64 proofs of 174,600 B, released 7.2–9.0 s into the slot.
-All numbers are means over slots 1–{SLOTS} on both sizes: the 3,712-host runs have {SLOTS} slots, because each host
-keeps every proof it has seen (about 18 MiB per host per slot) and 6 slots would need about 520 GiB.</p>
+All numbers are from slot {SLOT} alone, on both sizes.</p>
 
 <h2>Result</h2>
 <div class="pickbox">
@@ -263,12 +261,12 @@ small-host p95 by about 0.1 s).</p></div>
 {warn}
 
 <h2>Time to all 64 proofs</h2>
-<p class="caption">Mean over slots 1-{SLOTS} of the time after the slot's first release at which a host held all 4 proofs of
+<p class="caption">Slot {SLOT}: the time after the slot's first release at which a host held all 4 proofs of
 all 16 committees, as a percentile over the class's hosts. The slot ends 4.8 s after the first release.</p>
 <div class="grid">{timing}</div>
 
 <h2>Uplink</h2>
-<p class="caption">Per host and slot, mean over slots 1-{SLOTS}. Small hosts: IP bytes from packet captures of {pc} randomly
+<p class="caption">Per host, slot {SLOT}. Small hosts: IP bytes from packet captures of {pc} randomly
 drawn small hosts at 3,712 hosts (all 25 at 182). Large hosts and supernodes: bytes written to QUIC streams (no
 captures). Announcement and served-chunk bytes are WOOF counters, which GossipSub does not have.</p>
 <div class="grid">{uplink}</div>
@@ -298,9 +296,9 @@ at libp2p's 6 (Lighthouse 3), <code>history_length</code> at libp2p's 5 heartbea
 signed (Lighthouse: anonymous).</li>
 <li>One seed per arm and size; the seed also picks which hosts produce proofs each slot. Nearly all producers
 are supernodes, as on the devnet.</li>
-<li>{SLOTS} slots per 3,712-host run (35 s simulated, so slot {SLOTS}'s 12 s window ends before the run does). Slot 1
-includes start-up effects: on 182 hosts GossipSub's slot 1 is slower than its later slots, so its 182-host numbers here
-differ from a mean over slots 1–5. Memory: about 140 GiB with all connections up, then about 63 GiB more per slot in
+<li>Each 3,712-host run has 2 slots (35 s simulated), because each host keeps every proof it has seen (about 18 MiB per
+host per slot) and 6 slots would need about 520 GiB. Only slot {SLOT} is reported, on both sizes: the first slot carries
+start-up effects. Memory: about 140 GiB with all connections up, then about 63 GiB more per slot in
 the stale arms (each host keeps every proof's chunks and per-peer state). Peaks: stale-4 271 GiB, stale-6 274, A&amp;P all
 peers 308, GossipSub 146, WOOF 393 (WOOF ran under its own 420 GiB cap; the others under 330 GiB).</li>
 <li>Not modelled: attestation traffic, proving and verification CPU time, churn, peer scoring. A simulator with
