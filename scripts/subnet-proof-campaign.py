@@ -383,6 +383,14 @@ def generate(path, mode, case, args):
         settings["waggle_announce_interval_ms"] = args.waggle_announce_interval_ms
     if mode == "waggle" and (classes := getattr(args, "waggle_announce_all_classes", None)):
         settings["waggle_announce_all_hosts"] = [n["node_id"] for n in nodes if n.get("class") in classes]
+    if mode == "waggle" and getattr(args, "waggle_max_outstanding", 0):
+        settings["waggle_max_outstanding"] = args.waggle_max_outstanding
+    if mode == "waggle" and getattr(args, "waggle_max_outstanding_per_peer", 0):
+        settings["waggle_max_outstanding_per_peer"] = args.waggle_max_outstanding_per_peer
+    if mode == "waggle" and (classes := getattr(args, "waggle_request_cap_classes", None)):
+        settings["waggle_request_cap_hosts"] = [n["node_id"] for n in nodes if n.get("class") in classes]
+    if mode == "waggle" and getattr(args, "waggle_outstanding_series", False):
+        settings["waggle_outstanding_series"] = True
     if getattr(args, "quic_idle_timeout_ms", 0):
         settings["quic_idle_timeout_ms"] = args.quic_idle_timeout_ms
     # Faults are written only when asked for, so fault-free settings stay as they were.
@@ -679,6 +687,14 @@ def build_parser():
                         help="WOOF: peers per announcement round in the stale mode")
     parser.add_argument("--waggle-announce-all-classes", nargs="+", choices=sorted(PQ2_CLASSES),
                         help="--pq2-network, stale mode: hosts of these classes announce to every peer")
+    parser.add_argument("--waggle-max-outstanding", type=int, default=0,
+                        help="WOOF: cap on a host's outstanding chunk requests in total (0: none)")
+    parser.add_argument("--waggle-max-outstanding-per-peer", type=int, default=0,
+                        help="WOOF: cap on a host's outstanding chunk requests to one peer across proofs (0: none)")
+    parser.add_argument("--waggle-request-cap-classes", nargs="+", choices=sorted(PQ2_CLASSES),
+                        help="--pq2-network: the request caps apply to hosts of these classes only")
+    parser.add_argument("--waggle-outstanding-series", action="store_true",
+                        help="WOOF: log each host's outstanding requests per 100 ms (woof_series)")
     parser.add_argument("--waggle-announce-interval-ms", type=int, default=0,
                         help="WOOF: ms between announcement rounds, also a relay's wait from its first new chunk "
                              "to its first round (default 0: 50 ms)")
@@ -741,6 +757,13 @@ def main():
         parser.error("--waggle-announce-peers goes with --waggle-announce-mode stale")
     if args.waggle_announce_all_classes and not (args.pq2_network and args.waggle_announce_mode == "stale"):
         parser.error("--waggle-announce-all-classes needs --pq2-network and --waggle-announce-mode stale")
+    if args.waggle_max_outstanding < 0 or args.waggle_max_outstanding_per_peer < 0:
+        parser.error("--waggle-max-outstanding and --waggle-max-outstanding-per-peer must not be negative")
+    if args.waggle_request_cap_classes and not (
+            args.pq2_network and (args.waggle_max_outstanding or args.waggle_max_outstanding_per_peer)):
+        parser.error("--waggle-request-cap-classes needs --pq2-network and a request cap")
+    if args.waggle_outstanding_series and not args.woof_wire_stats:
+        parser.error("--waggle-outstanding-series needs --woof-wire-stats")
     if args.waggle_announce_interval_ms < 0:
         parser.error("--waggle-announce-interval-ms must not be negative")
     if not (1 <= min(args.copies) and 1 <= args.chunks <= 256 and args.chunks & (args.chunks - 1) == 0

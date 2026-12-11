@@ -94,6 +94,15 @@ def sent_per_bucket(pcap, ip):
 def label(settings, nodes=None):
     if settings["mode"] == "gossipsub":
         return "GossipSub", "gossipsub"
+    if settings.get("waggle_oldest_first"):
+        arm, rule = label({**settings, "waggle_oldest_first": False}, nodes)
+        return arm, f"{rule}+oldest"
+    total, per_peer = settings.get("waggle_max_outstanding", 0), settings.get("waggle_max_outstanding_per_peer", 0)
+    if total or per_peer:
+        arm, rule = label({**settings, "waggle_max_outstanding": 0, "waggle_max_outstanding_per_peer": 0}, nodes)
+        listed = settings.get("waggle_request_cap_hosts")
+        who = ("/".join(sorted({nodes[n]["class"] for n in listed})) if nodes else "listed") if listed else "all"
+        return arm, f"{rule}+cap:{total or '-'}/{per_peer or '-'}:{who}"
     arm = "WOOF" if settings.get("waggle_push_window_ms", 250) > 0 else "A&P"
     if listed := settings.get("waggle_announce_all_hosts"):
         arm, rule = label({**settings, "waggle_announce_all_hosts": []})
@@ -143,7 +152,7 @@ def read_run(path):
     nodes = {n["node_id"]: n for n in network["nodes"]}
     rounds = settings["rounds"]
     traffic = [dict() for _ in range(rounds)]
-    series = {}
+    series, outstanding = {}, {}
     release = [dict() for _ in range(rounds)]
     # (host, subnet) -> producer -> first completion. GossipSub completes a proof again when a
     # copy arrives after its duplicate cache time (libp2p: 60 s); those are counted, not held.
@@ -159,6 +168,8 @@ def read_run(path):
                 traffic[event["round"]][node] = event
             elif kind == "woof_series":
                 series[node] = event["bytes"]
+                if "outstanding" in event:
+                    outstanding[node] = event["outstanding"]
             elif kind in ("proof_release", "proof_complete"):
                 round_, subnet = divmod(event["subnet"], ROUND_SUBNETS)
                 if kind == "proof_release":
@@ -205,7 +216,11 @@ def read_run(path):
                 "serve": wire["served_chunk_bytes"] / per,
                 "header": wire["header_bytes"] / per,
             } if waggle else {}
-            held = {}
+            held, done_ms = {}, {}
+            for n in hosts:
+                times = {s: sorted(completion[r][n][s].values()) for s in subnets}
+                if all(len(times[s]) >= copies for s in subnets):
+                    done_ms[n] = max(times[s][copies - 1] for s in subnets)
             for k in (1, copies):
                 at = []
                 for n in hosts:
@@ -227,6 +242,7 @@ def read_run(path):
                                                   for n in hosts) / per if waggle else None),
                 "peers_min": min(traffic[r][n]["peers"] for n in hosts),
                 "held": held,
+                "outstanding": outstanding_stats(outstanding, hosts, origin, end, done_ms),
             }
             captured = [n for n in hosts if n in pcaps]
             if captured:
@@ -250,6 +266,30 @@ def read_run(path):
                 }
             row["classes"][cls] = entry
         out["rounds"].append(row)
+    return out
+
+
+def outstanding_stats(outstanding, hosts, origin, end, done_ms):
+    """Outstanding requests per 100 ms bucket (the most seen at a drive tick), pooled over the
+    class's hosts, from the bucket of the round's first release until the host held every proof
+    (or the slot's end): mean, p95 and the per-host peak, in total and to one peer."""
+    hosts = [n for n in hosts if n in outstanding]
+    if not hosts:
+        return None
+    out = {}
+    for kind in ("total", "max_peer"):
+        pooled, peaks = [], []
+        for n in hosts:
+            values = outstanding[n][kind]
+            stop = min(done_ms.get(n, end), end) // BUCKET_MS
+            window = [values[b] if b < len(values) else 0 for b in range(origin // BUCKET_MS, stop + 1)]
+            pooled += window
+            peaks.append(max(window))
+        pooled.sort()
+        peaks.sort()
+        pick = lambda v, q: v[min(len(v) - 1, math.ceil(q * len(v)) - 1)]
+        out[kind] = {"mean": sum(pooled) / len(pooled), "p95": pick(pooled, .95),
+                     "peak_median": pick(peaks, .5), "peak_max": peaks[-1]}
     return out
 
 

@@ -91,6 +91,52 @@ struct Request {
     timed_out: bool,
 }
 
+/// Caps on a host's outstanding chunk requests: requested, not yet received and not yet
+/// timed out, across all proofs. `None` is no cap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RequestCaps {
+    /// Outstanding requests in total.
+    pub(crate) total: Option<usize>,
+    /// Outstanding requests to any one peer, on top of one per peer and proof.
+    pub(crate) per_peer: Option<usize>,
+}
+
+impl RequestCaps {
+    fn active(&self) -> bool {
+        self.total.is_some() || self.per_peer.is_some()
+    }
+}
+
+/// What a capped host may still request in one drive tick.
+struct Budget {
+    /// Requests left before the total cap.
+    left: usize,
+    per_peer: usize,
+    /// Outstanding requests per peer.
+    outstanding: BTreeMap<PeerId, usize>,
+}
+
+impl Budget {
+    fn new(caps: RequestCaps, total: usize, outstanding: BTreeMap<PeerId, usize>) -> Self {
+        Self {
+            left: caps
+                .total
+                .map_or(usize::MAX, |cap| cap.saturating_sub(total)),
+            per_peer: caps.per_peer.unwrap_or(usize::MAX),
+            outstanding,
+        }
+    }
+
+    fn peer_open(&self, peer: &PeerId) -> bool {
+        self.outstanding.get(peer).copied().unwrap_or(0) < self.per_peer
+    }
+
+    fn take(&mut self, peer: PeerId) {
+        self.left = self.left.saturating_sub(1);
+        *self.outstanding.entry(peer).or_default() += 1;
+    }
+}
+
 #[derive(Default)]
 struct PeerProof {
     has: Option<Bitmap>,
@@ -685,6 +731,20 @@ impl Proof {
     }
 
     fn pull(&mut self, senders: &Senders, now: Instant, timeout: Duration, rng: &mut StdRng) {
+        self.pull_capped(senders, now, timeout, rng, None);
+    }
+
+    /// `pull` within `budget`, when the host caps its outstanding requests: no request once
+    /// the total is spent, and none to a peer at its cap. A chunk a cap kept back is tried
+    /// again on the next drive tick.
+    fn pull_capped(
+        &mut self,
+        senders: &Senders,
+        now: Instant,
+        timeout: Duration,
+        rng: &mut StdRng,
+        mut budget: Option<&mut Budget>,
+    ) {
         self.pull_at = None;
         if self.received == self.slots.len() {
             return;
@@ -712,6 +772,8 @@ impl Proof {
             .filter_map(|(&peer, sender)| Some((peer, sender, self.peers.get(&peer)?.has?)))
             .collect::<Vec<_>>();
         providers.shuffle(rng);
+        // A chunk some provider has was left unrequested because of a cap.
+        let mut blocked = false;
         let mut missing = self
             .slots
             .iter()
@@ -728,21 +790,52 @@ impl Proof {
                     .iter()
                     .filter(|(p, _, have)| !busy.contains(p) && have.get(i))
                     .count();
-                (count != 0).then_some((i, count))
+                let open = match budget.as_deref() {
+                    None => count,
+                    Some(b) => providers
+                        .iter()
+                        .filter(|(p, _, have)| !busy.contains(p) && have.get(i) && b.peer_open(p))
+                        .count(),
+                };
+                if open < count {
+                    blocked = true;
+                }
+                (open != 0).then_some((i, open))
             })
             .collect::<Vec<_>>();
         missing.shuffle(rng);
         missing.sort_by_key(|&(_, count)| count);
         for (i, _) in missing {
+            if budget.as_deref().is_some_and(|b| b.left == 0) {
+                blocked = true;
+                break;
+            }
             let failed = self.slots[i].requested.map(|req| req.peer);
-            if let Some(&(peer, sender, _)) = providers
+            let chosen = providers
                 .iter()
-                .filter(|(p, _, has)| !busy.contains(p) && has.get(i))
+                .filter(|(p, _, has)| {
+                    !busy.contains(p)
+                        && has.get(i)
+                        && budget.as_deref().is_none_or(|b| b.peer_open(p))
+                })
                 .min_by_key(|(p, _, _)| Some(*p) == failed)
+                .map(|&(peer, sender, _)| (peer, sender));
+            // Peers taken by this round's earlier requests may have reached their cap.
+            if chosen.is_none()
+                && budget.is_some()
+                && providers
+                    .iter()
+                    .any(|(p, _, has)| !busy.contains(p) && has.get(i))
             {
+                blocked = true;
+            }
+            if let Some((peer, sender)) = chosen {
                 let at = if self.send(peer, sender, None, Some(i)) {
                     self.requests += 1;
                     busy.insert(peer);
+                    if let Some(b) = budget.as_deref_mut() {
+                        b.take(peer);
+                    }
                     let until = now + timeout;
                     self.slots[i].requested = Some(Request {
                         peer,
@@ -755,6 +848,9 @@ impl Proof {
                 };
                 self.pull_at = Some(self.pull_at.map_or(at, |due| due.min(at)));
             }
+        }
+        if blocked {
+            self.pull_at = Some(now);
         }
     }
 
@@ -883,6 +979,11 @@ pub(crate) struct ProofWaggle {
     /// Only links with both subscription streams open participate.
     senders: Senders,
     proofs: BTreeMap<ProofKey, Proof>,
+    /// Caps on outstanding requests; with any cap, proofs are driven oldest first.
+    caps: RequestCaps,
+    /// Per `SERIES_BUCKET`, the most outstanding requests seen at a drive tick: in total,
+    /// and to any one peer. `None` unless asked for.
+    outstanding_series: Option<BTreeMap<u64, [usize; 2]>>,
 }
 
 impl ProofWaggle {
@@ -916,7 +1017,52 @@ impl ProofWaggle {
             links: BTreeMap::new(),
             senders: BTreeMap::new(),
             proofs: BTreeMap::new(),
+            caps: RequestCaps::default(),
+            outstanding_series: None,
         }
+    }
+
+    /// Caps this host's outstanding requests. With any cap, proofs get their turn to
+    /// request oldest first (by when this host heard of them).
+    pub(crate) fn with_request_caps(mut self, caps: RequestCaps) -> Self {
+        self.caps = caps;
+        self
+    }
+
+    /// Records the outstanding requests per `SERIES_BUCKET`, see `outstanding_series`.
+    pub(crate) fn with_outstanding_series(mut self, record: bool) -> Self {
+        self.outstanding_series = record.then(BTreeMap::new);
+        self
+    }
+
+    /// Outstanding requests at `now`: requested, no piece yet, not timed out, to a peer
+    /// still linked. In total and per peer.
+    fn outstanding(&self, now: Instant) -> (usize, BTreeMap<PeerId, usize>) {
+        let mut per_peer = BTreeMap::new();
+        let mut total = 0;
+        for proof in self.proofs.values().filter(|p| p.received < p.slots.len()) {
+            for req in proof.slots.iter().filter_map(|slot| slot.requested) {
+                if req.until > now && self.senders.contains_key(&req.peer) {
+                    total += 1;
+                    *per_peer.entry(req.peer).or_default() += 1;
+                }
+            }
+        }
+        (total, per_peer)
+    }
+
+    /// Per `SERIES_BUCKET` from the series origin, the most outstanding requests seen at a
+    /// drive tick in total (`total`) and to one peer (`max_peer`); `None` unless recorded.
+    pub(super) fn outstanding_series(&self) -> Option<BTreeMap<&'static str, Vec<usize>>> {
+        let series = self.outstanding_series.as_ref()?;
+        let len = series.keys().next_back().map_or(0, |last| last + 1) as usize;
+        let mut total = vec![0; len];
+        let mut max_peer = vec![0; len];
+        for (&bucket, &[t, m]) in series {
+            total[bucket as usize] = t;
+            max_peer[bucket as usize] = m;
+        }
+        Some(BTreeMap::from([("total", total), ("max_peer", max_peer)]))
     }
 
     /// Pushes each piece to `fanout` peers instead of the default.
@@ -1228,15 +1374,58 @@ impl ProofWaggle {
             + Duration::from_micros(16 * self.bytes.div_ceil(self.count) as u64);
         // A proof that must wait keeps its `pull_at`, so it is tried again on the next tick.
         let turn = self.oldest_first.then(|| self.first_unfinished());
-        for proof in self.proofs.values_mut() {
-            if proof.announce_at.is_some_and(|at| now >= at) {
-                proof.announce(&self.senders, now, &mut self.rng);
+        if !self.caps.active() {
+            for proof in self.proofs.values_mut() {
+                if proof.announce_at.is_some_and(|at| now >= at) {
+                    proof.announce(&self.senders, now, &mut self.rng);
+                }
+                if proof.pull_at.is_some_and(|at| now >= at)
+                    && turn.as_ref().is_none_or(|turn| turn.contains(&proof.key))
+                {
+                    proof.pull(&self.senders, now, timeout, &mut self.rng);
+                }
             }
-            if proof.pull_at.is_some_and(|at| now >= at)
-                && turn.as_ref().is_none_or(|turn| turn.contains(&proof.key))
-            {
-                proof.pull(&self.senders, now, timeout, &mut self.rng);
+        } else {
+            // Capped: the proofs this host heard of first spend the budget first.
+            let (total, per_peer) = self.outstanding(now);
+            let mut budget = Budget::new(self.caps, total, per_peer);
+            let mut order = self
+                .proofs
+                .values()
+                .map(|p| (p.registered, p.key))
+                .collect::<Vec<_>>();
+            order.sort();
+            for (_, key) in order {
+                let proof = self.proofs.get_mut(&key).expect("listed");
+                if proof.announce_at.is_some_and(|at| now >= at) {
+                    proof.announce(&self.senders, now, &mut self.rng);
+                }
+                if proof.pull_at.is_some_and(|at| now >= at)
+                    && turn.as_ref().is_none_or(|turn| turn.contains(&proof.key))
+                {
+                    proof.pull_capped(
+                        &self.senders,
+                        now,
+                        timeout,
+                        &mut self.rng,
+                        Some(&mut budget),
+                    );
+                }
             }
+        }
+        if self.outstanding_series.is_some() {
+            let (total, per_peer) = self.outstanding(now);
+            let max_peer = per_peer.values().copied().max().unwrap_or(0);
+            let bucket = (now.saturating_duration_since(self.origin).as_millis()
+                / SERIES_BUCKET.as_millis()) as u64;
+            let slot = self
+                .outstanding_series
+                .as_mut()
+                .expect("recorded")
+                .entry(bucket)
+                .or_default();
+            slot[0] = slot[0].max(total);
+            slot[1] = slot[1].max(max_peer);
         }
     }
 
@@ -1665,6 +1854,98 @@ mod tests {
     }
 
     /// An inventory from a peer that holds nothing and asks for piece `index`.
+    /// A host that holds none of three proofs (one per committee, heard of in the order
+    /// given) and `peers` peers that hold every piece of all three.
+    fn capped_host(caps: RequestCaps, peers: usize) -> (ProofWaggle, [ProofKey; 3]) {
+        // Heard of in this order, the reverse of the key order.
+        let keys = [3, 2, 1].map(|subnet| ProofKey {
+            subnet,
+            producer: 7,
+        });
+        let mut waggle = ProofWaggle::new(9, 42, 4, 64, b"t".to_vec(), keys)
+            .with_request_caps(caps)
+            .with_outstanding_series(true);
+        let mut all = Bitmap::default();
+        (0..4).for_each(|i| all.set(i));
+        let start = Instant::now() - Duration::from_secs(1);
+        waggle.origin = start;
+        let ids = (0..peers).map(|_| PeerId::random()).collect::<Vec<_>>();
+        for &peer in &ids {
+            let (tx, rx) = async_channel::bounded(1024);
+            std::mem::forget(rx);
+            waggle.senders.insert(peer, tx);
+        }
+        for (i, key) in keys.into_iter().enumerate() {
+            waggle.proof(key).unwrap();
+            let proof = waggle.proofs.get_mut(&key).unwrap();
+            proof.registered = start + Duration::from_millis(i as u64);
+            for &peer in &ids {
+                proof.peers.entry(peer).or_default().has = Some(all);
+            }
+            proof.pull_at = Some(start);
+        }
+        (waggle, keys)
+    }
+
+    #[test]
+    fn the_total_cap_goes_to_the_proofs_heard_of_first() {
+        let requests =
+            |w: &ProofWaggle, keys: [ProofKey; 3]| keys.map(|key| w.proofs[&key].requests);
+        // Uncapped, each proof asks each of the three peers for one piece.
+        let (mut free, keys) = capped_host(RequestCaps::default(), 3);
+        free.drive();
+        assert_eq!(requests(&free, keys), [3, 3, 3]);
+        let capped = RequestCaps {
+            total: Some(4),
+            per_peer: None,
+        };
+        let (mut waggle, keys) = capped_host(capped, 3);
+        waggle.drive();
+        assert_eq!(requests(&waggle, keys), [3, 1, 0]);
+        // The proof left out tries again on the next tick; nothing frees up yet.
+        assert!(waggle.proofs[&keys[2]].pull_at.is_some());
+        waggle.drive();
+        assert_eq!(requests(&waggle, keys), [3, 1, 0]);
+        // Once the first proof is complete its three requests no longer count.
+        waggle.proofs.get_mut(&keys[0]).unwrap().received = 4;
+        for slot in &mut waggle.proofs.get_mut(&keys[0]).unwrap().slots {
+            slot.requested = None;
+        }
+        waggle.drive();
+        assert_eq!(requests(&waggle, keys), [3, 3, 1]);
+        assert_eq!(waggle.outstanding(Instant::now()).0, 4);
+    }
+
+    #[test]
+    fn the_per_peer_cap_counts_requests_across_proofs() {
+        let requests =
+            |w: &ProofWaggle, keys: [ProofKey; 3]| keys.map(|key| w.proofs[&key].requests);
+        // Uncapped, the one peer is asked for a piece of every proof at once.
+        let (mut free, keys) = capped_host(RequestCaps::default(), 1);
+        free.drive();
+        assert_eq!(requests(&free, keys), [1, 1, 1]);
+        let capped = RequestCaps {
+            total: None,
+            per_peer: Some(2),
+        };
+        let (mut waggle, keys) = capped_host(capped, 1);
+        waggle.drive();
+        assert_eq!(requests(&waggle, keys), [1, 1, 0]);
+        assert!(waggle.proofs[&keys[2]].pull_at.is_some());
+        // The series holds the most outstanding requests seen: two, both to the one peer.
+        let series = waggle.outstanding_series().unwrap();
+        assert_eq!(series["total"].last(), Some(&2));
+        assert_eq!(series["max_peer"].last(), Some(&2));
+        assert_eq!(series["total"].len(), 11);
+    }
+
+    #[test]
+    fn outstanding_requests_are_recorded_only_when_asked() {
+        let waggle = ProofWaggle::new(9, 42, 4, 64, b"t".to_vec(), []);
+        assert!(waggle.outstanding_series().is_none());
+        assert!(!waggle.caps.active());
+    }
+
     fn request(key: ProofKey, index: usize) -> ObjectPieces {
         ObjectPieces {
             object_id: codec().serialize(&key).unwrap(),

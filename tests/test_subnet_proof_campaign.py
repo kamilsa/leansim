@@ -452,6 +452,39 @@ class SubnetProofCampaignTest(unittest.TestCase):
                 self.assertRaises(SystemExit):
             CAMPAIGN["main"]()
 
+    def test_request_caps_go_to_the_listed_classes_only_when_asked_for(self):
+        def settings_for(extra):
+            args = CAMPAIGN["build_parser"]().parse_args(["out", "--pq2-network", "--woof-wire-stats"] + extra)
+            case = CAMPAIGN["make_pq2_case"](args, 42, 4)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a"
+                original = CAMPAIGN["SHADOW"]
+                try:
+                    CAMPAIGN["generate"].__globals__["SHADOW"] = {**original, "write_topology": lambda *a: None,
+                                                                 "write_shadow_yaml": lambda *a, **k: None,
+                                                                 "LEANSIM_BIN_DOCKER": "x"}
+                    CAMPAIGN["generate"](path, "waggle", case, args)
+                finally:
+                    CAMPAIGN["generate"].__globals__["SHADOW"] = original
+                return case, json.loads((path / "proof-settings.json").read_text())
+        case, settings = settings_for(["--waggle-max-outstanding", "600", "--waggle-max-outstanding-per-peer", "8",
+                                       "--waggle-request-cap-classes", "small", "large",
+                                       "--waggle-outstanding-series"])
+        capped = [n["node_id"] for n in case[1] if n["class"] in ("small", "large")]
+        self.assertEqual(settings["waggle_request_cap_hosts"], capped)
+        self.assertEqual((settings["waggle_max_outstanding"], settings["waggle_max_outstanding_per_peer"]), (600, 8))
+        self.assertTrue(settings["waggle_outstanding_series"])
+        _, plain = settings_for([])
+        for key in ("waggle_max_outstanding", "waggle_max_outstanding_per_peer", "waggle_request_cap_hosts",
+                    "waggle_outstanding_series"):
+            self.assertNotIn(key, plain)
+        # Classes without a cap, and the series without the wire stats, are refused.
+        for argv in (["out", "--pq2-network", "--waggle-request-cap-classes", "small"],
+                     ["out", "--waggle-outstanding-series"]):
+            with unittest.mock.patch("sys.argv", ["subnet-proof-campaign.py"] + argv), \
+                    unittest.mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                CAMPAIGN["main"]()
+
     def test_woof_wire_options_are_written_only_when_asked_for(self):
         exp = {"subnet_count": 1}
         case = (exp, [], None, [{"subnet": 0, "producer": 0}], [], [[{"subnet": 0, "producer": 0}]])

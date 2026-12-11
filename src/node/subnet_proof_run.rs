@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
 use super::subnet_proof_waggle::{
-    AnnounceMode, ProofWaggle, WireOptions, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW, DEFAULT_REQUEST_DELAY,
-    DRIVE_INTERVAL, SERIES_BUCKET,
+    AnnounceMode, ProofWaggle, RequestCaps, WireOptions, DEFAULT_FANOUT, DEFAULT_PUSH_WINDOW,
+    DEFAULT_REQUEST_DELAY, DRIVE_INTERVAL, SERIES_BUCKET,
 };
 use super::subnet_proof_waggle_pull::{ProofWagglePull, FETCH_TIMEOUT, SEND_QUEUE};
 use super::subnet_proofs::{
@@ -132,6 +132,19 @@ pub struct Settings {
     /// (e.g. the supernodes while the others announce stale-N).
     #[serde(default)]
     waggle_announce_all_hosts: Vec<u32>,
+    /// WOOF only: cap on a host's outstanding chunk requests in total (0: none).
+    #[serde(default)]
+    waggle_max_outstanding: usize,
+    /// WOOF only: cap on a host's outstanding chunk requests to one peer, across proofs
+    /// (0: none).
+    #[serde(default)]
+    waggle_max_outstanding_per_peer: usize,
+    /// WOOF only: the hosts the two caps apply to; empty: every host.
+    #[serde(default)]
+    waggle_request_cap_hosts: Vec<u32>,
+    /// WOOF only: log each host's outstanding requests per 100 ms in `woof_series`.
+    #[serde(default)]
+    waggle_outstanding_series: bool,
 }
 
 /// `AnnounceMode` as written in the settings file.
@@ -144,6 +157,17 @@ enum AnnounceSetting {
 }
 
 impl Settings {
+    /// `node_id`'s caps on outstanding requests.
+    fn request_caps(&self, node_id: u32) -> RequestCaps {
+        let listed = self.waggle_request_cap_hosts.is_empty()
+            || self.waggle_request_cap_hosts.contains(&node_id);
+        let cap = |n: usize| (listed && n > 0).then_some(n);
+        RequestCaps {
+            total: cap(self.waggle_max_outstanding),
+            per_peer: cap(self.waggle_max_outstanding_per_peer),
+        }
+    }
+
     /// `node_id`'s announce rule: all peers when listed in `waggle_announce_all_hosts`,
     /// else `waggle_announce_mode`.
     fn announce_mode(&self, node_id: u32) -> anyhow::Result<AnnounceMode> {
@@ -738,6 +762,8 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_ordered_pushes(settings.waggle_ordered_pushes)
             .with_request_delay(Duration::from_millis(settings.waggle_request_delay_ms))
             .with_withholding(settings.withholders.contains(&cfg.node_id))
+            .with_request_caps(settings.request_caps(cfg.node_id))
+            .with_outstanding_series(settings.waggle_outstanding_series)
             .with_wire(
                 WireOptions {
                     object_id_bytes: settings.waggle_object_id_bytes,
@@ -927,10 +953,14 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
         log(event);
     }
     if let Some(waggle) = run.waggle.as_ref().filter(|_| settings.woof_wire_stats) {
-        log(
-            serde_json::json!({"event": "woof_series", "node_id": cfg.node_id,
-            "bucket_ms": SERIES_BUCKET.as_millis(), "bytes": waggle.wire_series()}),
-        );
+        log({
+            let mut event = serde_json::json!({"event": "woof_series", "node_id": cfg.node_id,
+                "bucket_ms": SERIES_BUCKET.as_millis(), "bytes": waggle.wire_series()});
+            if let Some(outstanding) = waggle.outstanding_series() {
+                event["outstanding"] = serde_json::to_value(outstanding)?;
+            }
+            event
+        });
     }
     Ok(())
 }
@@ -983,6 +1013,10 @@ mod tests {
                 quic_idle_timeout_ms: 0,
                 waggle_announce_interval_ms: 0,
                 waggle_announce_all_hosts: Vec::new(),
+                waggle_max_outstanding: 0,
+                waggle_max_outstanding_per_peer: 0,
+                waggle_request_cap_hosts: Vec::new(),
+                waggle_outstanding_series: false,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -1091,6 +1125,36 @@ mod tests {
         assert!(!old.waggle_skip_covering_peers);
         assert_eq!(old.announce_mode(7).unwrap(), AnnounceMode::All);
         assert!(old.waggle_announce_all_hosts.is_empty());
+        assert_eq!(old.request_caps(7), RequestCaps::default());
+        assert!(!old.waggle_outstanding_series);
+        // The caps apply to the listed hosts only, or to every host when none is listed.
+        let capped = |extra: serde_json::Value| {
+            let mut value = serde_json::json!({
+                "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+                "chunks": 64, "producers": [key(0, 7)], "waggle_max_outstanding": 600,
+                "waggle_max_outstanding_per_peer": 8});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Settings>(value).unwrap()
+        };
+        let both = RequestCaps {
+            total: Some(600),
+            per_peer: Some(8),
+        };
+        assert_eq!(capped(serde_json::json!({})).request_caps(3), both);
+        let listed = capped(serde_json::json!({"waggle_request_cap_hosts": [3]}));
+        assert_eq!(listed.request_caps(3), both);
+        assert_eq!(listed.request_caps(4), RequestCaps::default());
+        let total_only = capped(serde_json::json!({"waggle_max_outstanding_per_peer": 0}));
+        assert_eq!(
+            total_only.request_caps(3),
+            RequestCaps {
+                total: Some(600),
+                per_peer: None
+            }
+        );
         assert_eq!(old.quic_idle_timeout_ms, 0);
         assert_eq!(old.waggle_announce_interval_ms, 0);
         let mode = |extra: serde_json::Value| {
