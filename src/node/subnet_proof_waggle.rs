@@ -39,6 +39,8 @@ pub(crate) const DEFAULT_PUSH_WINDOW: Duration = Duration::from_millis(250);
 /// How long after first hearing of a proof a host waits before requesting its pieces,
 /// so pushed pieces can arrive first, unless a run sets another value.
 pub(crate) const DEFAULT_REQUEST_DELAY: Duration = Duration::from_millis(100);
+/// Chunks of a proof requested from one peer at a time (EIP-8529 `MAX_REQUESTS_PER_PEER`).
+pub(crate) const DEFAULT_MAX_REQUESTS_PER_PEER: usize = 1;
 const ANNOUNCE_INTERVAL: Duration = Duration::from_millis(50);
 const QUEUE_RETRY: Duration = Duration::from_millis(100);
 pub(super) const DRIVE_INTERVAL: Duration = Duration::from_millis(25);
@@ -382,6 +384,9 @@ struct Proof {
     registered: Instant,
     /// No piece is requested before `registered + request_delay`.
     request_delay: Duration,
+    /// Most chunks of this proof requested from one peer at a time (EIP-8529
+    /// `MAX_REQUESTS_PER_PEER`).
+    max_requests_per_peer: usize,
     first_chunk: Option<Instant>,
     producer: bool,
     have: Bitmap,
@@ -426,6 +431,7 @@ impl Proof {
             relay_pushes: true,
             registered: now,
             request_delay: DEFAULT_REQUEST_DELAY,
+            max_requests_per_peer: DEFAULT_MAX_REQUESTS_PER_PEER,
             first_chunk: None,
             producer,
             have: Bitmap::default(),
@@ -730,6 +736,10 @@ impl Proof {
         }
     }
 
+    /// Requests missing pieces, the rarest first, at most `max_requests_per_peer` of this
+    /// proof outstanding to any one peer. A piece goes to a peer other than the one its last
+    /// request timed out on, then to the peer with the fewest of this proof's requests
+    /// outstanding (ties in random order).
     fn pull(&mut self, senders: &Senders, now: Instant, timeout: Duration, rng: &mut StdRng) {
         self.pull_capped(senders, now, timeout, rng, None);
     }
@@ -749,7 +759,11 @@ impl Proof {
         if self.received == self.slots.len() {
             return;
         }
-        let mut busy = BTreeSet::new();
+        let limit = self.max_requests_per_peer;
+        // Outstanding requests of this proof per peer.
+        let mut busy = BTreeMap::<PeerId, usize>::new();
+        let open =
+            |busy: &BTreeMap<PeerId, usize>, p: &PeerId| busy.get(p).copied().unwrap_or(0) < limit;
         // A request still recorded here got no piece back; count it once when it expires.
         for req in self
             .slots
@@ -763,7 +777,7 @@ impl Proof {
         }
         for req in self.slots.iter().filter_map(|slot| slot.requested) {
             if req.until > now && senders.contains_key(&req.peer) {
-                busy.insert(req.peer);
+                *busy.entry(req.peer).or_default() += 1;
                 self.pull_at = Some(self.pull_at.map_or(req.until, |at| at.min(req.until)));
             }
         }
@@ -788,19 +802,19 @@ impl Proof {
                 }
                 let count = providers
                     .iter()
-                    .filter(|(p, _, have)| !busy.contains(p) && have.get(i))
+                    .filter(|(p, _, have)| open(&busy, p) && have.get(i))
                     .count();
-                let open = match budget.as_deref() {
+                let usable = match budget.as_deref() {
                     None => count,
                     Some(b) => providers
                         .iter()
-                        .filter(|(p, _, have)| !busy.contains(p) && have.get(i) && b.peer_open(p))
+                        .filter(|(p, _, have)| open(&busy, p) && have.get(i) && b.peer_open(p))
                         .count(),
                 };
-                if open < count {
+                if usable < count {
                     blocked = true;
                 }
-                (open != 0).then_some((i, open))
+                (usable != 0).then_some((i, usable))
             })
             .collect::<Vec<_>>();
         missing.shuffle(rng);
@@ -814,25 +828,23 @@ impl Proof {
             let chosen = providers
                 .iter()
                 .filter(|(p, _, has)| {
-                    !busy.contains(p)
-                        && has.get(i)
-                        && budget.as_deref().is_none_or(|b| b.peer_open(p))
+                    open(&busy, p) && has.get(i) && budget.as_deref().is_none_or(|b| b.peer_open(p))
                 })
-                .min_by_key(|(p, _, _)| Some(*p) == failed)
+                .min_by_key(|(p, _, _)| (Some(*p) == failed, busy.get(p).copied().unwrap_or(0)))
                 .map(|&(peer, sender, _)| (peer, sender));
             // Peers taken by this round's earlier requests may have reached their cap.
             if chosen.is_none()
                 && budget.is_some()
                 && providers
                     .iter()
-                    .any(|(p, _, has)| !busy.contains(p) && has.get(i))
+                    .any(|(p, _, has)| open(&busy, p) && has.get(i))
             {
                 blocked = true;
             }
             if let Some((peer, sender)) = chosen {
                 let at = if self.send(peer, sender, None, Some(i)) {
                     self.requests += 1;
-                    busy.insert(peer);
+                    *busy.entry(peer).or_default() += 1;
                     if let Some(b) = budget.as_deref_mut() {
                         b.take(peer);
                     }
@@ -966,6 +978,8 @@ pub(crate) struct ProofWaggle {
     ordered_pushes: bool,
     /// How long after first hearing of a proof this host waits before requesting pieces.
     request_delay: Duration,
+    /// Most chunks of a proof requested from one peer at a time.
+    max_requests_per_peer: usize,
     /// This host holds proofs back: it advertises and requests pieces but sends none.
     withhold: bool,
     wire: WireOptions,
@@ -1004,6 +1018,7 @@ impl ProofWaggle {
             oldest_first: false,
             ordered_pushes: false,
             request_delay: DEFAULT_REQUEST_DELAY,
+            max_requests_per_peer: DEFAULT_MAX_REQUESTS_PER_PEER,
             withhold: false,
             wire: WireOptions::default(),
             origin: Instant::now(),
@@ -1100,6 +1115,17 @@ impl ProofWaggle {
         self
     }
 
+    /// Requests at most `limit` chunks of a proof from one peer at a time instead of the
+    /// default (EIP-8529 `MAX_REQUESTS_PER_PEER`, 1).
+    pub(crate) fn with_max_requests_per_peer(mut self, limit: usize) -> Self {
+        assert!(
+            limit >= 1,
+            "a host must be able to request a chunk from a peer"
+        );
+        self.max_requests_per_peer = limit;
+        self
+    }
+
     /// Makes this host a withholder: it takes part as any host does, advertising what it
     /// holds and requesting what it lacks, but never pushes a piece or answers a request.
     pub(crate) fn with_withholding(mut self, withhold: bool) -> Self {
@@ -1181,6 +1207,7 @@ impl ProofWaggle {
         let producer_key = self.roster.get(&key)?;
         let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
         let (window, delay, withhold) = (self.push_window, self.request_delay, self.withhold);
+        let max_requests_per_peer = self.max_requests_per_peer;
         let (wire, origin, object_id) = (self.wire, self.origin, self.object_id(key));
         Some(self.proofs.entry(key).or_insert_with(|| {
             let mut proof = Proof::new(
@@ -1193,6 +1220,7 @@ impl ProofWaggle {
                 window,
             );
             proof.request_delay = delay;
+            proof.max_requests_per_peer = max_requests_per_peer;
             proof.withhold = withhold;
             proof.wire = wire;
             proof.origin = origin;
@@ -2047,6 +2075,56 @@ mod tests {
         // The expired request is counted once, however often the host looks again.
         proof.pull(&senders, now + timeout + timeout / 2, timeout, &mut rng);
         assert_eq!((proof.requests, proof.request_timeouts), (2, 1));
+    }
+
+    #[test]
+    fn a_peer_gets_at_most_max_requests_per_peer_of_a_proof_spread_by_fewest_outstanding() {
+        // `pieces` pieces, `peers` peers that hold all of them and answer nothing; one pull.
+        let pull = |limit: usize, pieces: usize, peers: usize| {
+            let key = ProofKey {
+                subnet: 1,
+                producer: 2,
+            };
+            let now = Instant::now();
+            let mut proof = Proof::new(
+                key,
+                node_keypair(2).public(),
+                pieces,
+                now,
+                false,
+                DEFAULT_FANOUT,
+                DEFAULT_PUSH_WINDOW,
+            );
+            proof.max_requests_per_peer = limit;
+            let mut all = Bitmap::default();
+            (0..pieces).for_each(|i| all.set(i));
+            let mut senders = BTreeMap::new();
+            let mut receivers = Vec::new();
+            for _ in 0..peers {
+                let peer = PeerId::random();
+                let (tx, rx) = async_channel::bounded(1024);
+                receivers.push(rx);
+                senders.insert(peer, tx);
+                proof.peers.entry(peer).or_default().has = Some(all);
+            }
+            let mut rng = StdRng::seed_from_u64(9);
+            proof.pull(&senders, now, Duration::from_millis(550), &mut rng);
+            let mut per_peer = BTreeMap::<PeerId, usize>::new();
+            for req in proof.slots.iter().filter_map(|slot| slot.requested) {
+                *per_peer.entry(req.peer).or_default() += 1;
+            }
+            let mut counts = per_peer.into_values().collect::<Vec<_>>();
+            counts.sort();
+            (proof.requests, counts)
+        };
+        // One per peer and proof by default.
+        assert_eq!(pull(DEFAULT_MAX_REQUESTS_PER_PEER, 8, 2), (2, vec![1, 1]));
+        // Four: each peer is asked for four of the eight pieces at once.
+        assert_eq!(pull(4, 8, 2), (8, vec![4, 4]));
+        // Six pieces, three peers, a limit of four: spread two each, not four, two, none.
+        assert_eq!(pull(4, 6, 3), (6, vec![2, 2, 2]));
+        // Fewer pieces than room: every piece once.
+        assert_eq!(pull(8, 4, 1), (4, vec![4]));
     }
 
     #[test]

@@ -94,6 +94,9 @@ def sent_per_bucket(pcap, ip):
 def label(settings, nodes=None):
     if settings["mode"] == "gossipsub":
         return "GossipSub", "gossipsub"
+    if settings.get("waggle_max_requests_per_peer", 1) not in (0, 1):
+        arm, rule = label({**settings, "waggle_max_requests_per_peer": 1}, nodes)
+        return arm, f"{rule}+rpp{settings['waggle_max_requests_per_peer']}"
     if settings.get("waggle_oldest_first"):
         arm, rule = label({**settings, "waggle_oldest_first": False}, nodes)
         return arm, f"{rule}+oldest"

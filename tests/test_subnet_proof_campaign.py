@@ -476,11 +476,16 @@ class SubnetProofCampaignTest(unittest.TestCase):
         self.assertTrue(settings["waggle_outstanding_series"])
         _, plain = settings_for([])
         for key in ("waggle_max_outstanding", "waggle_max_outstanding_per_peer", "waggle_request_cap_hosts",
-                    "waggle_outstanding_series"):
+                    "waggle_outstanding_series", "waggle_max_requests_per_peer"):
             self.assertNotIn(key, plain)
+        _, four = settings_for(["--waggle-max-requests-per-peer", "4"])
+        self.assertEqual(four["waggle_max_requests_per_peer"], 4)
+        _, one = settings_for(["--waggle-max-requests-per-peer", "1"])
+        self.assertNotIn("waggle_max_requests_per_peer", one)
         # Classes without a cap, and the series without the wire stats, are refused.
         for argv in (["out", "--pq2-network", "--waggle-request-cap-classes", "small"],
-                     ["out", "--waggle-outstanding-series"]):
+                     ["out", "--waggle-outstanding-series"],
+                     ["out", "--waggle-max-requests-per-peer", "0"]):
             with unittest.mock.patch("sys.argv", ["subnet-proof-campaign.py"] + argv), \
                     unittest.mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 CAMPAIGN["main"]()

@@ -391,6 +391,8 @@ def generate(path, mode, case, args):
         settings["waggle_request_cap_hosts"] = [n["node_id"] for n in nodes if n.get("class") in classes]
     if mode == "waggle" and getattr(args, "waggle_outstanding_series", False):
         settings["waggle_outstanding_series"] = True
+    if mode == "waggle" and getattr(args, "waggle_max_requests_per_peer", 1) != 1:
+        settings["waggle_max_requests_per_peer"] = args.waggle_max_requests_per_peer
     if getattr(args, "quic_idle_timeout_ms", 0):
         settings["quic_idle_timeout_ms"] = args.quic_idle_timeout_ms
     # Faults are written only when asked for, so fault-free settings stay as they were.
@@ -693,6 +695,9 @@ def build_parser():
                         help="WOOF: cap on a host's outstanding chunk requests to one peer across proofs (0: none)")
     parser.add_argument("--waggle-request-cap-classes", nargs="+", choices=sorted(PQ2_CLASSES),
                         help="--pq2-network: the request caps apply to hosts of these classes only")
+    parser.add_argument("--waggle-max-requests-per-peer", type=int, default=1,
+                        help="WOOF: chunks of a proof requested from one peer at a time "
+                             "(EIP-8529 MAX_REQUESTS_PER_PEER, default 1)")
     parser.add_argument("--waggle-outstanding-series", action="store_true",
                         help="WOOF: log each host's outstanding requests per 100 ms (woof_series)")
     parser.add_argument("--waggle-announce-interval-ms", type=int, default=0,
@@ -762,6 +767,8 @@ def main():
     if args.waggle_request_cap_classes and not (
             args.pq2_network and (args.waggle_max_outstanding or args.waggle_max_outstanding_per_peer)):
         parser.error("--waggle-request-cap-classes needs --pq2-network and a request cap")
+    if args.waggle_max_requests_per_peer < 1:
+        parser.error("--waggle-max-requests-per-peer must be at least 1")
     if args.waggle_outstanding_series and not args.woof_wire_stats:
         parser.error("--waggle-outstanding-series needs --woof-wire-stats")
     if args.waggle_announce_interval_ms < 0:

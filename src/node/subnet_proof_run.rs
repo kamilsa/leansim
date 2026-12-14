@@ -145,6 +145,10 @@ pub struct Settings {
     /// WOOF only: log each host's outstanding requests per 100 ms in `woof_series`.
     #[serde(default)]
     waggle_outstanding_series: bool,
+    /// WOOF only: chunks of a proof requested from one peer at a time (EIP-8529
+    /// `MAX_REQUESTS_PER_PEER`); 0 or absent: 1.
+    #[serde(default)]
+    waggle_max_requests_per_peer: usize,
 }
 
 /// `AnnounceMode` as written in the settings file.
@@ -764,6 +768,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_withholding(settings.withholders.contains(&cfg.node_id))
             .with_request_caps(settings.request_caps(cfg.node_id))
             .with_outstanding_series(settings.waggle_outstanding_series)
+            .with_max_requests_per_peer(settings.waggle_max_requests_per_peer.max(1))
             .with_wire(
                 WireOptions {
                     object_id_bytes: settings.waggle_object_id_bytes,
@@ -1017,6 +1022,7 @@ mod tests {
                 waggle_max_outstanding_per_peer: 0,
                 waggle_request_cap_hosts: Vec::new(),
                 waggle_outstanding_series: false,
+                waggle_max_requests_per_peer: 0,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -1127,6 +1133,7 @@ mod tests {
         assert!(old.waggle_announce_all_hosts.is_empty());
         assert_eq!(old.request_caps(7), RequestCaps::default());
         assert!(!old.waggle_outstanding_series);
+        assert_eq!(old.waggle_max_requests_per_peer, 0);
         // The caps apply to the listed hosts only, or to every host when none is listed.
         let capped = |extra: serde_json::Value| {
             let mut value = serde_json::json!({
