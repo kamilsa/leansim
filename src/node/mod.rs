@@ -5,6 +5,7 @@ pub mod gf256;
 pub mod local_aggregator;
 pub mod proof_io;
 pub mod recursive;
+pub(crate) mod rs_code;
 pub mod sigsync;
 pub mod state;
 pub mod subnet_proof_run;

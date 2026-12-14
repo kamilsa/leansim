@@ -149,6 +149,10 @@ pub struct Settings {
     /// `MAX_REQUESTS_PER_PEER`); 0 or absent: 1.
     #[serde(default)]
     waggle_max_requests_per_peer: usize,
+    /// WOOF only: erasure coding, the `chunks` chunks of a proof are Reed-Solomon shards
+    /// of which any this many rebuild it (0 or absent: no coding, every chunk needed).
+    #[serde(default)]
+    waggle_ec_data_chunks: usize,
 }
 
 /// `AnnounceMode` as written in the settings file.
@@ -161,6 +165,15 @@ enum AnnounceSetting {
 }
 
 impl Settings {
+    /// Bytes a WOOF producer cuts into `chunks` chunks for a proof of `proof_bytes`: the
+    /// proof, or with erasure coding `chunks` shards of `proof_bytes / k` rounded up.
+    fn chunked_bytes(&self, proof_bytes: usize) -> usize {
+        match self.waggle_ec_data_chunks {
+            0 => proof_bytes,
+            k => self.chunks * proof_bytes.div_ceil(k),
+        }
+    }
+
     /// `node_id`'s caps on outstanding requests.
     fn request_caps(&self, node_id: u32) -> RequestCaps {
         let listed = self.waggle_request_cap_hosts.is_empty()
@@ -621,6 +634,11 @@ pub fn run(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
         "WOOF must push each piece to at least one peer"
     );
     ensure!(
+        settings.waggle_ec_data_chunks == 0
+            || (settings.mode == Mode::Waggle && settings.waggle_ec_data_chunks < settings.chunks),
+        "erasure coding needs WOOF and fewer data chunks than chunks"
+    );
+    ensure!(
         settings.round_producers.is_empty()
             || settings.round_producers.len() == settings.rounds as usize,
         "one producer list per round"
@@ -695,12 +713,16 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
         } else {
             config
         };
-        waggle::behaviour::Behaviour::new(config.set_max_protobuf_size(
-            experiment.aggregate_proof_bytes.div_ceil(settings.chunks)
-                + settings.waggle_header_bytes.max(COMMITMENT_SIGNATURE_BYTES)
-                + settings.waggle_object_id_bytes
-                + 1024,
-        ))
+        waggle::behaviour::Behaviour::new(
+            config.set_max_protobuf_size(
+                settings
+                    .chunked_bytes(experiment.aggregate_proof_bytes)
+                    .div_ceil(settings.chunks)
+                    + settings.waggle_header_bytes.max(COMMITMENT_SIGNATURE_BYTES)
+                    + settings.waggle_object_id_bytes
+                    + 1024,
+            ),
+        )
     });
     // LeanSim signs all pubsub messages at the transport layer. At the application layer
     // a piece is accepted only if its Merkle path leads to a root its producer signed. On
@@ -756,10 +778,11 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                 cfg.node_id,
                 experiment.geo_seed,
                 settings.chunks,
-                experiment.aggregate_proof_bytes,
+                settings.chunked_bytes(experiment.aggregate_proof_bytes),
                 waggle_topic.clone(),
                 roster.iter().copied(),
             )
+            .with_erasure_coding(settings.waggle_ec_data_chunks)
             .with_fanout(settings.waggle_fanout)
             .with_push_window(Duration::from_millis(settings.waggle_push_window_ms))
             .with_oldest_first(settings.waggle_oldest_first)
@@ -863,8 +886,10 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
                             run.complete(key);
                         }
                         Mode::Waggle => {
-                            let (root, chunks) = pieces(key, &prepare(key, experiment), settings.chunks);
-                            run.waggle.as_mut().expect("Waggle mode").release(key, root, chunks)?;
+                            let waggle = run.waggle.as_mut().expect("Waggle mode");
+                            let (root, chunks) =
+                                pieces(key, &waggle.payload(prepare(key, experiment)), settings.chunks);
+                            waggle.release(key, root, chunks)?;
                             run.complete(key);
                         }
                         Mode::AnnouncePullWaggle => {
@@ -1023,6 +1048,7 @@ mod tests {
                 waggle_request_cap_hosts: Vec::new(),
                 waggle_outstanding_series: false,
                 waggle_max_requests_per_peer: 0,
+                waggle_ec_data_chunks: 0,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -1134,6 +1160,14 @@ mod tests {
         assert_eq!(old.request_caps(7), RequestCaps::default());
         assert!(!old.waggle_outstanding_series);
         assert_eq!(old.waggle_max_requests_per_peer, 0);
+        // No erasure coding: the producer cuts the proof itself.
+        assert_eq!(old.waggle_ec_data_chunks, 0);
+        assert_eq!(old.chunked_bytes(174_600), 174_600);
+        let coded: Settings = serde_json::from_value(serde_json::json!({
+            "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 128, "producers": [key(0, 7)], "waggle_ec_data_chunks": 64}))
+        .unwrap();
+        assert_eq!(coded.chunked_bytes(174_600), 128 * 2729);
         // The caps apply to the listed hosts only, or to every host when none is listed.
         let capped = |extra: serde_json::Value| {
             let mut value = serde_json::json!({

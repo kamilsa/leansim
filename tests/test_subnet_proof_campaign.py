@@ -482,10 +482,16 @@ class SubnetProofCampaignTest(unittest.TestCase):
         self.assertEqual(four["waggle_max_requests_per_peer"], 4)
         _, one = settings_for(["--waggle-max-requests-per-peer", "1"])
         self.assertNotIn("waggle_max_requests_per_peer", one)
+        # Erasure coding is written only when asked for.
+        self.assertNotIn("waggle_ec_data_chunks", plain)
+        _, coded = settings_for(["--chunks", "128", "--waggle-ec-data-chunks", "64"])
+        self.assertEqual((coded["chunks"], coded["waggle_ec_data_chunks"]), (128, 64))
         # Classes without a cap, and the series without the wire stats, are refused.
         for argv in (["out", "--pq2-network", "--waggle-request-cap-classes", "small"],
                      ["out", "--waggle-outstanding-series"],
-                     ["out", "--waggle-max-requests-per-peer", "0"]):
+                     ["out", "--waggle-max-requests-per-peer", "0"],
+                     ["out", "--modes", "waggle", "--chunks", "64", "--waggle-ec-data-chunks", "64"],
+                     ["out", "--chunks", "128", "--waggle-ec-data-chunks", "64"]):
             with unittest.mock.patch("sys.argv", ["subnet-proof-campaign.py"] + argv), \
                     unittest.mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 CAMPAIGN["main"]()

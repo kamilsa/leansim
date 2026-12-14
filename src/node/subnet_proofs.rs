@@ -149,6 +149,11 @@ impl Commitment {
         self.0.as_ref().map(|(_, signature)| signature.as_slice())
     }
 
+    /// The signed root the proof is held to.
+    pub fn root(&self) -> Option<Root> {
+        self.0.as_ref().map(|(root, _)| *root)
+    }
+
     /// Checks the root a piece leads to against the producer's signature over it.
     /// The signature is verified once per proof; later pieces repeat it byte for byte.
     /// An empty signature passes only if `may_omit` and a signed root is already held.

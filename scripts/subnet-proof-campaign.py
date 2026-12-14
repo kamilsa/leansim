@@ -393,6 +393,8 @@ def generate(path, mode, case, args):
         settings["waggle_outstanding_series"] = True
     if mode == "waggle" and getattr(args, "waggle_max_requests_per_peer", 1) != 1:
         settings["waggle_max_requests_per_peer"] = args.waggle_max_requests_per_peer
+    if mode == "waggle" and getattr(args, "waggle_ec_data_chunks", 0):
+        settings["waggle_ec_data_chunks"] = args.waggle_ec_data_chunks
     if getattr(args, "quic_idle_timeout_ms", 0):
         settings["quic_idle_timeout_ms"] = args.quic_idle_timeout_ms
     # Faults are written only when asked for, so fault-free settings stay as they were.
@@ -698,6 +700,9 @@ def build_parser():
     parser.add_argument("--waggle-max-requests-per-peer", type=int, default=1,
                         help="WOOF: chunks of a proof requested from one peer at a time "
                              "(EIP-8529 MAX_REQUESTS_PER_PEER, default 1)")
+    parser.add_argument("--waggle-ec-data-chunks", type=int, default=0,
+                        help="WOOF: erasure code each proof into --chunks Reed-Solomon chunks, any this many "
+                             "of which rebuild it (0: no coding)")
     parser.add_argument("--waggle-outstanding-series", action="store_true",
                         help="WOOF: log each host's outstanding requests per 100 ms (woof_series)")
     parser.add_argument("--waggle-announce-interval-ms", type=int, default=0,
@@ -769,6 +774,9 @@ def main():
         parser.error("--waggle-request-cap-classes needs --pq2-network and a request cap")
     if args.waggle_max_requests_per_peer < 1:
         parser.error("--waggle-max-requests-per-peer must be at least 1")
+    if args.waggle_ec_data_chunks and not (0 < args.waggle_ec_data_chunks < args.chunks
+                                           and set(args.modes) == {"waggle"}):
+        parser.error("--waggle-ec-data-chunks needs --modes waggle and fewer data chunks than --chunks")
     if args.waggle_outstanding_series and not args.woof_wire_stats:
         parser.error("--waggle-outstanding-series needs --woof-wire-stats")
     if args.waggle_announce_interval_ms < 0:

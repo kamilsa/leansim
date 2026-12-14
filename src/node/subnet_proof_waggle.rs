@@ -7,6 +7,7 @@
 //! signature goes along only while the peer may lack it: once a peer has received or
 //! advertised a chunk, or we have queued it a signed one, the path alone is enough.
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -23,9 +24,10 @@ use waggle::{
     handler::{ObjectPieces, PieceSender, TopicEvent},
 };
 
+use super::rs_code::Code;
 use super::subnet_proof_run::codec;
 use super::subnet_proofs::{
-    sign_commitment, Commitment, Piece, ProofKey, Root, COMMITMENT_SIGNATURE_BYTES,
+    pieces, sign_commitment, Commitment, Piece, ProofKey, Root, COMMITMENT_SIGNATURE_BYTES,
 };
 use crate::network::swarm::node_keypair;
 
@@ -70,6 +72,20 @@ impl Bitmap {
     /// Whether every one of the first `count` bits is set.
     fn all(self, count: usize) -> bool {
         (0..count).all(|i| self.get(i))
+    }
+
+    fn count(self) -> usize {
+        self.0.iter().map(|b| b.count_ones() as usize).sum()
+    }
+
+    /// Whether these chunks give the whole proof: all `count` of them, or with erasure
+    /// coding any `required` of them.
+    fn enough(self, count: usize, required: usize) -> bool {
+        if required < count {
+            self.count() >= required
+        } else {
+            self.all(count)
+        }
     }
 
     fn decode(bytes: &[u8], count: usize) -> Option<Self> {
@@ -275,9 +291,16 @@ pub(crate) enum AnnounceMode {
 }
 
 /// Whether an announcement of `have` to a peer in `state` is omitted under `wire`'s rules.
-fn omits(wire: WireOptions, state: &PeerProof, have: Bitmap, count: usize) -> bool {
+/// With erasure coding a peer known to hold `required` chunks counts as holding every chunk.
+fn omits(
+    wire: WireOptions,
+    state: &PeerProof,
+    have: Bitmap,
+    count: usize,
+    required: usize,
+) -> bool {
     let known = state.known();
-    (wire.skip_complete_peers && known.all(count))
+    (wire.skip_complete_peers && known.enough(count, required))
         || (wire.skip_covering_peers && known.includes(have))
 }
 
@@ -403,6 +426,9 @@ struct Proof {
     stats: WireStats,
     /// Bytes by `SERIES_KINDS` per `SERIES_BUCKET` since `origin`.
     series: BTreeMap<u64, [u64; 5]>,
+    /// Erasure coding: the chunks are the `n` shards of a code, and any `k` of them
+    /// rebuild the proof. `None`: every chunk is needed.
+    code: Option<Arc<Code>>,
 }
 
 type Senders = BTreeMap<PeerId, PieceSender>;
@@ -452,7 +478,42 @@ impl Proof {
             origin: now,
             stats: WireStats::default(),
             series: BTreeMap::new(),
+            code: None,
         }
+    }
+
+    /// Chunks that give the whole proof: every chunk, or `k` with erasure coding.
+    fn required(&self) -> usize {
+        self.code.as_ref().map_or(self.slots.len(), |code| code.k())
+    }
+
+    /// Erasure coding: rebuilds the proof from the `k` chunks held, codes it again and
+    /// checks the Merkle root of all `n` chunks against the signed root, then holds the
+    /// chunks it lacked. They are announced and served, never pushed. Whether it held.
+    fn rebuild(&mut self, now: Instant) -> bool {
+        let (Some(code), Some(root)) = (self.code.clone(), self.commitment.root()) else {
+            return false;
+        };
+        let held: Vec<Piece> = self
+            .slots
+            .iter()
+            .filter_map(|slot| codec().deserialize(slot.piece.as_ref()?).ok())
+            .collect();
+        let shards: Vec<(usize, &[u8])> = held.iter().map(|p| (p.index, &p.data[..])).collect();
+        let Some(data) = code.reconstruct(&shards) else {
+            return false;
+        };
+        let (rebuilt, chunks) = pieces(self.key, &code.code_shards(data), self.slots.len());
+        if rebuilt != root {
+            return false;
+        }
+        for piece in chunks {
+            if !self.have.get(piece.index) {
+                let body = codec().serialize(&piece).expect("piece encodes");
+                self.insert(piece.index, body, now);
+            }
+        }
+        true
     }
 
     fn insert(&mut self, index: usize, piece: Vec<u8>, now: Instant) -> bool {
@@ -484,13 +545,14 @@ impl Proof {
         request: Option<usize>,
     ) -> bool {
         let count = self.slots.len();
+        let required = self.required();
         let (have, wire) = (self.have, self.wire);
         let state = self.peers.entry(peer).or_default();
         // An empty inventory says nothing: every peer on the topic is assumed to want the proof.
         let mut announce = state.announced.unwrap_or_default() != have || request.is_some();
         // EIP-8529: a peer known to hold every chunk has nothing to request or push. It is
         // counted as told, so that each omitted announcement is counted once.
-        let skipped = announce && request.is_none() && omits(wire, state, have, count);
+        let skipped = announce && request.is_none() && omits(wire, state, have, count, required);
         if skipped {
             announce = false;
             state.announced = Some(self.have);
@@ -634,6 +696,7 @@ impl Proof {
                 .copied();
         }
         let count = self.slots.len();
+        let required = self.required();
         let have = self.have;
         let stale = |proof: &Self, peer: &PeerId| {
             proof
@@ -661,7 +724,7 @@ impl Proof {
             let free = self
                 .peers
                 .get(&peer)
-                .is_some_and(|s| omits(self.wire, s, have, count));
+                .is_some_and(|s| omits(self.wire, s, have, count, required));
             if self.send(peer, sender, None, None) && !free {
                 told += 1;
                 self.announce_cursor = Some(peer);
@@ -699,6 +762,9 @@ impl Proof {
             .map(|(&peer, sender)| (peer, sender, sender.len()))
             .collect::<Vec<_>>();
         candidates.shuffle(rng);
+        // Erasure coding: a peer known to hold the chunks that rebuild the proof is not
+        // pushed more (Prysm's `--woof-ec`).
+        let enough = self.code.as_ref().map(|code| code.k());
         for _ in 0..fanout {
             indices.shuffle(rng);
             indices.sort_by_key(|&i| self.slots[i].pushes);
@@ -714,6 +780,7 @@ impl Proof {
                             && !state.sent.get(i)
                             && !state.has.unwrap_or_default().get(i)
                             && !(self.wire.push_skips_received && state.received.get(i))
+                            && enough.is_none_or(|k| state.known().count() < k)
                             && !s.is_full()
                             && !s.is_closed()
                     })
@@ -819,7 +886,16 @@ impl Proof {
             .collect::<Vec<_>>();
         missing.shuffle(rng);
         missing.sort_by_key(|&(_, count)| count);
+        // Erasure coding: only the chunks still needed to rebuild the proof, counting the
+        // requests outstanding (Prysm's `--woof-ec` with no request surplus).
+        let mut room = self.code.as_ref().map(|code| {
+            code.k()
+                .saturating_sub(self.received + busy.values().sum::<usize>())
+        });
         for (i, _) in missing {
+            if room == Some(0) {
+                break;
+            }
             if budget.as_deref().is_some_and(|b| b.left == 0) {
                 blocked = true;
                 break;
@@ -844,6 +920,9 @@ impl Proof {
             if let Some((peer, sender)) = chosen {
                 let at = if self.send(peer, sender, None, Some(i)) {
                     self.requests += 1;
+                    if let Some(room) = room.as_mut() {
+                        *room -= 1;
+                    }
                     *busy.entry(peer).or_default() += 1;
                     if let Some(b) = budget.as_deref_mut() {
                         b.take(peer);
@@ -906,6 +985,12 @@ impl Proof {
                 }
                 let body = body.to_vec();
                 complete = self.insert(index, body, now);
+                if !complete && self.code.is_some() && self.received >= self.required() {
+                    complete = self.rebuild(now);
+                    if !complete {
+                        tracing::warn!(key = ?self.key, "erasure-coded proof failed to rebuild");
+                    }
+                }
                 added = Some(index);
                 self.nudge_pull(now);
             }
@@ -998,6 +1083,8 @@ pub(crate) struct ProofWaggle {
     /// Per `SERIES_BUCKET`, the most outstanding requests seen at a drive tick: in total,
     /// and to any one peer. `None` unless asked for.
     outstanding_series: Option<BTreeMap<u64, [usize; 2]>>,
+    /// Erasure coding of every proof's chunks; `None`: every chunk is needed.
+    code: Option<Arc<Code>>,
 }
 
 impl ProofWaggle {
@@ -1034,7 +1121,16 @@ impl ProofWaggle {
             proofs: BTreeMap::new(),
             caps: RequestCaps::default(),
             outstanding_series: None,
+            code: None,
         }
+    }
+
+    /// Erasure coding: the `count` chunks of a proof are the shards of a Reed-Solomon
+    /// code, any `data_chunks` of which rebuild it; 0 leaves every chunk needed.
+    pub(crate) fn with_erasure_coding(mut self, data_chunks: usize) -> Self {
+        assert!(data_chunks < self.count, "fewer data chunks than chunks");
+        self.code = (data_chunks > 0).then(|| Arc::new(Code::new(data_chunks, self.count)));
+        self
     }
 
     /// Caps this host's outstanding requests. With any cap, proofs get their turn to
@@ -1209,6 +1305,7 @@ impl ProofWaggle {
         let (window, delay, withhold) = (self.push_window, self.request_delay, self.withhold);
         let max_requests_per_peer = self.max_requests_per_peer;
         let (wire, origin, object_id) = (self.wire, self.origin, self.object_id(key));
+        let code = self.code.clone();
         Some(self.proofs.entry(key).or_insert_with(|| {
             let mut proof = Proof::new(
                 key,
@@ -1225,8 +1322,18 @@ impl ProofWaggle {
             proof.wire = wire;
             proof.origin = origin;
             proof.object_id = object_id;
+            proof.code = code;
             proof
         }))
+    }
+
+    /// The bytes a producer cuts into chunks: the proof itself, or with erasure coding
+    /// its `n` coded shards back to back.
+    pub(crate) fn payload(&self, proof: Vec<u8>) -> Vec<u8> {
+        match &self.code {
+            Some(code) => code.code_bytes(&proof),
+            None => proof,
+        }
     }
 
     /// Signs the Merkle root and starts pushing the chunks.
@@ -2516,5 +2623,174 @@ mod tests {
         assert_eq!((decoded_body, decoded), (&body[..], &signature[..]));
         assert!(decode_chunk(&encoded, 0).is_none());
         assert_eq!(encode_chunk_padded(&body, None, 207), body);
+    }
+
+    /// A 100-byte proof erasure coded into 8 chunks, any 4 of which rebuild it: the
+    /// payload, the root and the chunks.
+    fn coded_proof(key: ProofKey) -> (Vec<u8>, Root, Vec<Piece>) {
+        let proof: Vec<u8> = (0..100u8).map(|b| b.wrapping_mul(37)).collect();
+        let waggle = ProofWaggle::new(2, 1, 8, 8 * 25, b"t".to_vec(), [key]).with_erasure_coding(4);
+        let payload = waggle.payload(proof);
+        let (root, chunks) = pieces(key, &payload, 8);
+        (payload, root, chunks)
+    }
+
+    fn coded_relay(key: ProofKey) -> Proof {
+        let mut proof = Proof::new(
+            key,
+            node_keypair(2).public(),
+            8,
+            Instant::now(),
+            false,
+            DEFAULT_FANOUT,
+            Duration::ZERO,
+        );
+        proof.code = Some(Arc::new(Code::new(4, 8)));
+        proof
+    }
+
+    #[test]
+    fn an_erasure_coded_proof_rebuilds_from_any_k_chunks_and_then_holds_every_chunk() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (payload, root, chunks) = coded_proof(key);
+        assert_eq!(payload.len(), 8 * 25);
+        for order in [[7, 2, 5, 6], [4, 5, 6, 7], [0, 1, 2, 3]] {
+            let mut proof = coded_relay(key);
+            let now = Instant::now();
+            let mut rng = StdRng::seed_from_u64(9);
+            let senders = BTreeMap::new();
+            for (n, &i) in order.iter().enumerate() {
+                let complete = proof.receive(
+                    PeerId::random(),
+                    chunk(Some(2), root, &chunks[i]),
+                    &senders,
+                    payload.len(),
+                    now,
+                    &mut rng,
+                );
+                assert_eq!(complete, n == 3, "{order:?} after {} chunks", n + 1);
+            }
+            // The chunks it computed are those the producer cut, byte for byte.
+            assert_eq!(proof.received, 8);
+            for (i, piece) in chunks.iter().enumerate() {
+                assert!(proof.have.get(i));
+                assert_eq!(
+                    proof.slots[i].piece,
+                    Some(codec().serialize(piece).unwrap())
+                );
+            }
+            // A later copy of a computed chunk is a duplicate, not a conflict.
+            let missing = (0..8).find(|i| !order.contains(i)).unwrap();
+            assert!(!proof.receive(
+                PeerId::random(),
+                chunk(None, root, &chunks[missing]),
+                &senders,
+                payload.len(),
+                now,
+                &mut rng,
+            ));
+        }
+    }
+
+    #[test]
+    fn with_erasure_coding_a_host_requests_only_the_chunks_it_still_needs() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (payload, root, chunks) = coded_proof(key);
+        let mut proof = coded_relay(key);
+        let now = Instant::now();
+        let mut rng = StdRng::seed_from_u64(9);
+        let mut all = Bitmap::default();
+        (0..8).for_each(|i| all.set(i));
+        let mut senders = BTreeMap::new();
+        let mut receivers = Vec::new();
+        for _ in 0..8 {
+            let peer = PeerId::random();
+            let (tx, rx) = async_channel::bounded(1024);
+            receivers.push(rx);
+            senders.insert(peer, tx);
+            proof.peers.entry(peer).or_default().has = Some(all);
+        }
+        proof.receive(
+            PeerId::random(),
+            chunk(Some(2), root, &chunks[0]),
+            &senders,
+            payload.len(),
+            now,
+            &mut rng,
+        );
+        let timeout = Duration::from_millis(550);
+        // Eight providers, one request each, but only 4 - 1 chunks are needed.
+        proof.pull(&senders, now, timeout, &mut rng);
+        assert_eq!(proof.requests, 3);
+        // Nothing more while they are outstanding; after they time out, three again.
+        proof.pull(
+            &senders,
+            now + Duration::from_millis(100),
+            timeout,
+            &mut rng,
+        );
+        assert_eq!(proof.requests, 3);
+        proof.pull(&senders, now + timeout, timeout, &mut rng);
+        assert_eq!((proof.requests, proof.request_timeouts), (6, 3));
+    }
+
+    #[test]
+    fn with_erasure_coding_a_peer_known_to_hold_k_chunks_counts_as_complete() {
+        let wire = WireOptions {
+            skip_complete_peers: true,
+            ..WireOptions::default()
+        };
+        let have = Bitmap::decode(&[0b0000_0011], 8).unwrap();
+        let state = PeerProof {
+            has: Bitmap::decode(&[0b1111_0000], 8),
+            ..PeerProof::default()
+        };
+        // Four of eight chunks: complete with a 4-of-8 code, not without coding.
+        assert!(omits(wire, &state, have, 8, 4));
+        assert!(!omits(wire, &state, have, 8, 8));
+        let three = PeerProof {
+            has: Bitmap::decode(&[0b0111_0000], 8),
+            ..PeerProof::default()
+        };
+        assert!(!omits(wire, &three, have, 8, 4));
+    }
+
+    #[test]
+    fn with_erasure_coding_a_producer_does_not_push_to_a_peer_that_can_rebuild() {
+        let key = ProofKey {
+            subnet: 1,
+            producer: 2,
+        };
+        let (payload, root, chunks) = coded_proof(key);
+        let mut waggle =
+            ProofWaggle::new(2, 42, 8, payload.len(), b"t".to_vec(), [key]).with_erasure_coding(4);
+        let peers: Vec<PeerId> = (0..3).map(|_| PeerId::random()).collect();
+        let receivers: Vec<_> = peers
+            .iter()
+            .map(|&peer| {
+                let (tx, rx) = async_channel::bounded(1024);
+                waggle.senders.insert(peer, tx);
+                rx
+            })
+            .collect();
+        // The first peer announced four chunks: it can rebuild the proof.
+        waggle
+            .proof(key)
+            .unwrap()
+            .peers
+            .entry(peers[0])
+            .or_default()
+            .has = Bitmap::decode(&[0b0000_1111], 8);
+        waggle.release(key, root, chunks).unwrap();
+        assert_eq!(receivers[0].len(), 0);
+        // The other two stop once sent the four chunks that rebuild it, as in Prysm, where a
+        // chunk sent to a peer counts as held by it.
+        assert_eq!((receivers[1].len(), receivers[2].len()), (4, 4));
     }
 }
