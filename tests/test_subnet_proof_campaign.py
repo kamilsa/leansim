@@ -284,6 +284,17 @@ class SubnetProofCampaignTest(unittest.TestCase):
         for name in ("withhold", "crash"):
             rest = {k: v for k, v in written[name].items() if k not in ("withholders", "crashing", "crash_ms")}
             self.assertEqual(rest, written["none"])
+        # No faulty host produces in a later round either: with 40% of 200 hosts, a draw that
+        # left out only the first round's producers would take some of these 20.
+        spare = sorted({n["node_id"] for n in case[1]} - producers)
+        later = set(spare[::9][:20])
+        rounds = [case[3], [{"subnet": 0, "producer": n} for n in sorted(later)]]
+        with tempfile.TemporaryDirectory() as tmp:
+            CAMPAIGN["generate"](Path(tmp) / "many", "waggle", (*case[:5], rounds),
+                                 SimpleNamespace(**base, withholders=40.0))
+            many = json.loads((Path(tmp) / "many" / "proof-settings.json").read_text())["withholders"]
+        self.assertEqual(len(many), 80)
+        self.assertFalse(set(many) & (producers | later))
 
     def test_times_are_over_honest_hosts_and_a_crashed_host_may_miss_a_round(self):
         # Host 0 produces. Host 2 withholds; host 3 crashes in round 1 before its count starts.

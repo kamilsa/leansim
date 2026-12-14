@@ -397,10 +397,12 @@ def generate(path, mode, case, args):
         settings["waggle_ec_data_chunks"] = args.waggle_ec_data_chunks
     if getattr(args, "quic_idle_timeout_ms", 0):
         settings["quic_idle_timeout_ms"] = args.quic_idle_timeout_ms
-    # Faults are written only when asked for, so fault-free settings stay as they were.
-    if hosts := faulty_hosts(nodes, producers, exp.get("geo_seed"), getattr(args, "withholders", 0)):
+    # Faults are written only when asked for, so fault-free settings stay as they were. A faulty
+    # host produces in no round; with one round this is the draw it always was.
+    every = [p for r in round_producers or [producers] for p in r]
+    if hosts := faulty_hosts(nodes, every, exp.get("geo_seed"), getattr(args, "withholders", 0)):
         settings["withholders"] = hosts
-    if hosts := faulty_hosts(nodes, producers, exp.get("geo_seed"), getattr(args, "crashes", 0)):
+    if hosts := faulty_hosts(nodes, every, exp.get("geo_seed"), getattr(args, "crashes", 0)):
         settings.update(crashing=hosts, crash_ms=crash_ms(args))
     json_write(path / "proof-settings.json", settings)
     network = {"nodes": nodes, "edges": edges, "experiment": exp}

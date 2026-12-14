@@ -4,7 +4,8 @@
 Fails (exit 1) unless:
 - Shadow finished and every host (182, or 3,712 with --pq2-hosts 3712) reports every round,
   connected to all its peers in network.json (181 in the full mesh);
-- every host holds every proof of every round (64 per round);
+- every host holds every proof of every round (64 per round); withholders and crashing hosts
+  are left out of this count;
 - Waggle arms: each host's per-type byte series adds up to its per-round woof_wire bytes, and
   the WOOF bytes of a round stay below the host's QUIC stream bytes of that round's window
   (application bytes inside the stream bytes); GossipSub has no WOOF counters to check;
@@ -34,6 +35,7 @@ def main():
     settings = json.loads((run / "proof-settings.json").read_text())
     network = json.loads((run / "network.json").read_text())
     nodes = {n["node_id"]: n for n in network["nodes"]}
+    faulty = set(settings.get("withholders", [])) | set(settings.get("crashing", []))
     degree = defaultdict(int)
     for a, b in network["edges"]:
         degree[a] += 1
@@ -63,7 +65,9 @@ def main():
         check(not short, f"round {r}: {len(short)} hosts not connected to all their peers, e.g. "
                          f"{[(n, traffic[r][n]['peers'], degree[n]) for n in short[:3]]}")
         proofs = len((settings.get("round_producers") or [settings["producers"]] * rounds)[r])
-        check(len(complete[r]) == proofs * len(nodes), f"round {r}: {len(complete[r])} of {proofs * len(nodes)} holds")
+        honest = len(nodes) - len(faulty)
+        holds = sum(1 for n, _, _ in complete[r] if n not in faulty)
+        check(holds == proofs * honest, f"round {r}: {holds} of {proofs * honest} holds by {honest} honest hosts")
         for n, t in traffic[r].items() if waggle else ():
             wire = t.get("woof_wire")
             if wire is None:

@@ -94,6 +94,9 @@ def sent_per_bucket(pcap, ip):
 def label(settings, nodes=None):
     if settings["mode"] == "gossipsub":
         return "GossipSub", "gossipsub"
+    if withholders := settings.get("withholders"):
+        arm, rule = label({**settings, "withholders": []}, nodes)
+        return arm, f"{rule}+wh{len(withholders)}"
     if k := settings.get("waggle_ec_data_chunks", 0):
         arm, rule = label({**settings, "waggle_ec_data_chunks": 0}, nodes)
         return arm, f"{rule}+ec{k}of{settings['chunks']}"
@@ -190,10 +193,13 @@ def read_run(path):
     assert len(series) == (len(nodes) if waggle else 0), f"woof_series in {path}"
     arm, rule = label(settings, nodes)
     seed = network["experiment"]["geo_seed"]
+    # Withholders are the fault, not the measured: class statistics cover the honest hosts.
+    faulty = set(settings.get("withholders", [])) | set(settings.get("crashing", []))
     out = {"run": path.name, "arm": arm, "rule": rule, "seed": seed, "rounds": [],
            "announce_peers": settings.get("waggle_announce_peers", 0),
            "announce_interval_ms": settings.get("waggle_announce_interval_ms", 0) or 50,
            "hosts": len(nodes), "peers": len(network["edges"]) * 2 // len(nodes),
+           "withholders": len(settings.get("withholders", [])), "crashing": len(settings.get("crashing", [])),
            "hops": hop_shares(nodes, network["edges"], settings["round_producers"])}
     copies = len(settings["round_producers"][0]) // network["experiment"]["subnet_count"]
     subnets = range(network["experiment"]["subnet_count"])
@@ -209,7 +215,7 @@ def read_run(path):
         end = origin + SLOT_MS
         row = {"round": r, "first_release_ms": origin, "classes": {}, "late_copies": late_copies[r]}
         for cls in CLASSES:
-            hosts = [n for n, node in nodes.items() if node["class"] == cls]
+            hosts = [n for n, node in nodes.items() if node["class"] == cls and n not in faulty]
             wire = defaultdict(int)
             for n in hosts if waggle else ():
                 for key, value in traffic[r][n]["woof_wire"].items():
