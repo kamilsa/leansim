@@ -153,6 +153,16 @@ pub struct Settings {
     /// of which any this many rebuild it (0 or absent: no coding, every chunk needed).
     #[serde(default)]
     waggle_ec_data_chunks: usize,
+    /// WOOF only: chunks of a proof an aggregator requests from one peer at a time, for
+    /// the proofs of a round in which it releases one, until its own (last) release of
+    /// that round. Other proofs, other hosts and later times keep
+    /// `waggle_max_requests_per_peer` (0 or absent: no aggregator rule).
+    #[serde(default)]
+    waggle_aggregator_requests_per_peer: usize,
+    /// WOOF only: log, per proof, when this host first heard of it and when it sent its
+    /// first chunk request (`proof_timeline`, at the end of the run).
+    #[serde(default)]
+    woof_proof_timeline: bool,
 }
 
 /// `AnnounceMode` as written in the settings file.
@@ -183,6 +193,21 @@ impl Settings {
             total: cap(self.waggle_max_outstanding),
             per_peer: cap(self.waggle_max_outstanding_per_peer),
         }
+    }
+
+    /// Per round in which `node_id` releases a proof, the ms of its last release that
+    /// round: until then it requests the round's proofs at
+    /// `waggle_aggregator_requests_per_peer`. Empty when that rule is off.
+    fn aggregator_windows(&self, node_id: u32) -> BTreeMap<u32, u64> {
+        let mut windows = BTreeMap::new();
+        if self.waggle_aggregator_requests_per_peer == 0 {
+            return windows;
+        }
+        for (ms, key) in release_schedule(self, node_id) {
+            let until = windows.entry(key.subnet / ROUND_SUBNETS).or_insert(ms);
+            *until = (*until).max(ms);
+        }
+        windows
     }
 
     /// `node_id`'s announce rule: all peers when listed in `waggle_announce_all_hosts`,
@@ -792,6 +817,14 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_request_caps(settings.request_caps(cfg.node_id))
             .with_outstanding_series(settings.waggle_outstanding_series)
             .with_max_requests_per_peer(settings.waggle_max_requests_per_peer.max(1))
+            .with_aggregator_windows(
+                settings.waggle_aggregator_requests_per_peer,
+                settings
+                    .aggregator_windows(cfg.node_id)
+                    .into_iter()
+                    .map(|(round, ms)| (round, start + Duration::from_millis(ms)))
+                    .collect(),
+            )
             .with_wire(
                 WireOptions {
                     object_id_bytes: settings.waggle_object_id_bytes,
@@ -992,6 +1025,16 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             event
         });
     }
+    if let Some(waggle) = run.waggle.as_ref().filter(|_| settings.woof_proof_timeline) {
+        let ms = |at: Instant| at.saturating_duration_since(start).as_millis();
+        for (key, heard, first_request) in waggle.timeline() {
+            log(
+                serde_json::json!({"event": "proof_timeline", "node_id": cfg.node_id,
+                "subnet": key.subnet, "producer": key.producer, "heard_ms": ms(heard),
+                "first_request_ms": first_request.map(ms)}),
+            );
+        }
+    }
     Ok(())
 }
 
@@ -1049,6 +1092,8 @@ mod tests {
                 waggle_outstanding_series: false,
                 waggle_max_requests_per_peer: 0,
                 waggle_ec_data_chunks: 0,
+                waggle_aggregator_requests_per_peer: 0,
+                woof_proof_timeline: false,
             };
             assert_eq!(
                 release_schedule(&settings, 7)
@@ -1160,6 +1205,30 @@ mod tests {
         assert_eq!(old.request_caps(7), RequestCaps::default());
         assert!(!old.waggle_outstanding_series);
         assert_eq!(old.waggle_max_requests_per_peer, 0);
+        assert_eq!(old.waggle_aggregator_requests_per_peer, 0);
+        assert!(old.aggregator_windows(7).is_empty() && !old.woof_proof_timeline);
+        // An aggregator's window per round ends at its own last release of that round;
+        // position 0 ends where the round's first proof appears.
+        let staggered: Settings = serde_json::from_value(serde_json::json!({
+            "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+            "chunks": 64, "producers": [key(0, 7)], "rounds": 2, "slot_ms": 12000,
+            "aggregator_delay_ms": 600, "waggle_aggregator_requests_per_peer": 16,
+            "round_producers": [[key(0, 7), key(0, 9), key(1, 4), key(1, 9)],
+                                [key(0, 9), key(0, 3)]]}))
+        .unwrap();
+        assert_eq!(
+            staggered.aggregator_windows(9),
+            BTreeMap::from([(0, 10800), (1, 22200)])
+        );
+        assert_eq!(
+            staggered.aggregator_windows(3),
+            BTreeMap::from([(1, 22800)])
+        );
+        assert_eq!(
+            staggered.aggregator_windows(7),
+            BTreeMap::from([(0, 10200)])
+        );
+        assert!(staggered.aggregator_windows(5).is_empty());
         // No erasure coding: the producer cuts the proof itself.
         assert_eq!(old.waggle_ec_data_chunks, 0);
         assert_eq!(old.chunked_bytes(174_600), 174_600);

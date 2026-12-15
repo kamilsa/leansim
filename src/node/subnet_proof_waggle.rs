@@ -25,7 +25,7 @@ use waggle::{
 };
 
 use super::rs_code::Code;
-use super::subnet_proof_run::codec;
+use super::subnet_proof_run::{codec, ROUND_SUBNETS};
 use super::subnet_proofs::{
     pieces, sign_commitment, Commitment, Piece, ProofKey, Root, COMMITMENT_SIGNATURE_BYTES,
 };
@@ -410,6 +410,11 @@ struct Proof {
     /// Most chunks of this proof requested from one peer at a time (EIP-8529
     /// `MAX_REQUESTS_PER_PEER`).
     max_requests_per_peer: usize,
+    /// This host aggregates in the proof's round: up to this many chunks per peer while
+    /// `now` is before the instant (its own last release of the round).
+    aggregator_boost: Option<(usize, Instant)>,
+    /// When this host sent its first request for a chunk of the proof.
+    first_request: Option<Instant>,
     first_chunk: Option<Instant>,
     producer: bool,
     have: Bitmap,
@@ -458,6 +463,8 @@ impl Proof {
             registered: now,
             request_delay: DEFAULT_REQUEST_DELAY,
             max_requests_per_peer: DEFAULT_MAX_REQUESTS_PER_PEER,
+            aggregator_boost: None,
+            first_request: None,
             first_chunk: None,
             producer,
             have: Bitmap::default(),
@@ -826,7 +833,10 @@ impl Proof {
         if self.received == self.slots.len() {
             return;
         }
-        let limit = self.max_requests_per_peer;
+        let limit = match self.aggregator_boost {
+            Some((boosted, until)) if now < until => boosted,
+            _ => self.max_requests_per_peer,
+        };
         // Outstanding requests of this proof per peer.
         let mut busy = BTreeMap::<PeerId, usize>::new();
         let open =
@@ -920,6 +930,7 @@ impl Proof {
             if let Some((peer, sender)) = chosen {
                 let at = if self.send(peer, sender, None, Some(i)) {
                     self.requests += 1;
+                    self.first_request.get_or_insert(now);
                     if let Some(room) = room.as_mut() {
                         *room -= 1;
                     }
@@ -1065,6 +1076,9 @@ pub(crate) struct ProofWaggle {
     request_delay: Duration,
     /// Most chunks of a proof requested from one peer at a time.
     max_requests_per_peer: usize,
+    /// Rounds in which this host aggregates: chunks per peer for the round's proofs, and
+    /// per round the instant of its own last release, when that limit ends.
+    aggregator_windows: Option<(usize, BTreeMap<u32, Instant>)>,
     /// This host holds proofs back: it advertises and requests pieces but sends none.
     withhold: bool,
     wire: WireOptions,
@@ -1106,6 +1120,7 @@ impl ProofWaggle {
             ordered_pushes: false,
             request_delay: DEFAULT_REQUEST_DELAY,
             max_requests_per_peer: DEFAULT_MAX_REQUESTS_PER_PEER,
+            aggregator_windows: None,
             withhold: false,
             wire: WireOptions::default(),
             origin: Instant::now(),
@@ -1222,6 +1237,27 @@ impl ProofWaggle {
         self
     }
 
+    /// In each round of `windows` (round -> instant of this host's own last release that
+    /// round), requests up to `limit` chunks of the round's proofs from one peer at a time
+    /// until that instant. `limit` 0 or no window leaves every proof as it was.
+    pub(crate) fn with_aggregator_windows(
+        mut self,
+        limit: usize,
+        windows: BTreeMap<u32, Instant>,
+    ) -> Self {
+        self.aggregator_windows = (limit > 0 && !windows.is_empty()).then_some((limit, windows));
+        self
+    }
+
+    /// Per proof this host heard of: when it first did, and when it first requested a
+    /// chunk of it.
+    pub(crate) fn timeline(&self) -> Vec<(ProofKey, Instant, Option<Instant>)> {
+        self.proofs
+            .values()
+            .map(|p| (p.key, p.registered, p.first_request))
+            .collect()
+    }
+
     /// Makes this host a withholder: it takes part as any host does, advertising what it
     /// holds and requesting what it lacks, but never pushes a piece or answers a request.
     pub(crate) fn with_withholding(mut self, withhold: bool) -> Self {
@@ -1304,6 +1340,14 @@ impl ProofWaggle {
         let (count, producer, fanout) = (self.count, self.node_id == key.producer, self.fanout);
         let (window, delay, withhold) = (self.push_window, self.request_delay, self.withhold);
         let max_requests_per_peer = self.max_requests_per_peer;
+        let aggregator_boost = self
+            .aggregator_windows
+            .as_ref()
+            .and_then(|(limit, windows)| {
+                windows
+                    .get(&(key.subnet / ROUND_SUBNETS))
+                    .map(|&until| (*limit, until))
+            });
         let (wire, origin, object_id) = (self.wire, self.origin, self.object_id(key));
         let code = self.code.clone();
         Some(self.proofs.entry(key).or_insert_with(|| {
@@ -1318,6 +1362,7 @@ impl ProofWaggle {
             );
             proof.request_delay = delay;
             proof.max_requests_per_peer = max_requests_per_peer;
+            proof.aggregator_boost = aggregator_boost;
             proof.withhold = withhold;
             proof.wire = wire;
             proof.origin = origin;
@@ -2232,6 +2277,79 @@ mod tests {
         assert_eq!(pull(4, 6, 3), (6, vec![2, 2, 2]));
         // Fewer pieces than room: every piece once.
         assert_eq!(pull(8, 4, 1), (4, vec![4]));
+    }
+
+    #[test]
+    fn an_aggregator_requests_more_per_peer_only_until_its_own_release() {
+        // Eight pieces, two peers that hold all of them and answer nothing; one pull at
+        // `at`, with the aggregator limit 4 ending at `until`.
+        let pull = |boost: Option<(usize, Duration)>, at: Duration| {
+            let key = ProofKey {
+                subnet: 1,
+                producer: 2,
+            };
+            let now = Instant::now();
+            let mut proof = Proof::new(
+                key,
+                node_keypair(2).public(),
+                8,
+                now,
+                false,
+                DEFAULT_FANOUT,
+                DEFAULT_PUSH_WINDOW,
+            );
+            proof.aggregator_boost = boost.map(|(limit, until)| (limit, now + until));
+            let mut all = Bitmap::default();
+            (0..8).for_each(|i| all.set(i));
+            let mut senders = BTreeMap::new();
+            let mut receivers = Vec::new();
+            for _ in 0..2 {
+                let peer = PeerId::random();
+                let (tx, rx) = async_channel::bounded(1024);
+                receivers.push(rx);
+                senders.insert(peer, tx);
+                proof.peers.entry(peer).or_default().has = Some(all);
+            }
+            let mut rng = StdRng::seed_from_u64(9);
+            assert_eq!(proof.first_request, None);
+            proof.pull(&senders, now + at, Duration::from_millis(550), &mut rng);
+            if proof.requests > 0 {
+                assert_eq!(proof.first_request, Some(now + at));
+            }
+            proof.requests
+        };
+        let ms = Duration::from_millis;
+        // No aggregator duty this round: one per peer.
+        assert_eq!(pull(None, ms(0)), 2);
+        // Before its own release: four per peer.
+        assert_eq!(pull(Some((4, ms(600))), ms(0)), 8);
+        assert_eq!(pull(Some((4, ms(600))), ms(599)), 8);
+        // From its own release on: back to one.
+        assert_eq!(pull(Some((4, ms(600))), ms(600)), 2);
+    }
+
+    #[test]
+    fn aggregator_windows_apply_to_the_proofs_of_their_round() {
+        let key = |subnet, producer| ProofKey { subnet, producer };
+        let end = Instant::now() + Duration::from_millis(600);
+        // The rule off, or no duty in any round: nothing changes.
+        let off = |limit, windows| {
+            ProofWaggle::new(1, 42, 8, 8 * 1024, b"t".to_vec(), Vec::new())
+                .with_aggregator_windows(limit, windows)
+                .aggregator_windows
+                .is_none()
+        };
+        assert!(off(0, BTreeMap::from([(0, end)])));
+        assert!(off(16, BTreeMap::new()));
+        // A proof of a round with a window gets the limit and that round's end.
+        let roster = [key(7, 3), key(7 + ROUND_SUBNETS, 3)];
+        let mut waggle = ProofWaggle::new(1, 42, 8, 8 * 1024, b"t".to_vec(), roster)
+            .with_aggregator_windows(16, BTreeMap::from([(1, end)]));
+        assert_eq!(waggle.proof(roster[0]).unwrap().aggregator_boost, None);
+        assert_eq!(
+            waggle.proof(roster[1]).unwrap().aggregator_boost,
+            Some((16, end))
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 CAMPAIGN = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "subnet-proof-campaign.py"))
+COLLECT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "collect-pq2-announce.py"))
 
 
 class SubnetProofCampaignTest(unittest.TestCase):
@@ -497,10 +498,18 @@ class SubnetProofCampaignTest(unittest.TestCase):
         self.assertNotIn("waggle_ec_data_chunks", plain)
         _, coded = settings_for(["--chunks", "128", "--waggle-ec-data-chunks", "64"])
         self.assertEqual((coded["chunks"], coded["waggle_ec_data_chunks"]), (128, 64))
+        # The aggregator limit and the proof timeline too.
+        self.assertNotIn("waggle_aggregator_requests_per_peer", plain)
+        self.assertNotIn("woof_proof_timeline", plain)
+        _, boosted = settings_for(["--waggle-aggregator-requests-per-peer", "16", "--woof-proof-timeline"])
+        self.assertEqual(boosted["waggle_aggregator_requests_per_peer"], 16)
+        self.assertTrue(boosted["woof_proof_timeline"])
+        self.assertEqual(COLLECT["label"](boosted)[1], COLLECT["label"](plain)[1] + "+agg16")
         # Classes without a cap, and the series without the wire stats, are refused.
         for argv in (["out", "--pq2-network", "--waggle-request-cap-classes", "small"],
                      ["out", "--waggle-outstanding-series"],
                      ["out", "--waggle-max-requests-per-peer", "0"],
+                     ["out", "--waggle-aggregator-requests-per-peer", "-1"],
                      ["out", "--modes", "waggle", "--chunks", "64", "--waggle-ec-data-chunks", "64"],
                      ["out", "--chunks", "128", "--waggle-ec-data-chunks", "64"]):
             with unittest.mock.patch("sys.argv", ["subnet-proof-campaign.py"] + argv), \

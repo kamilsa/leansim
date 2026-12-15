@@ -100,6 +100,9 @@ def label(settings, nodes=None):
     if k := settings.get("waggle_ec_data_chunks", 0):
         arm, rule = label({**settings, "waggle_ec_data_chunks": 0}, nodes)
         return arm, f"{rule}+ec{k}of{settings['chunks']}"
+    if k := settings.get("waggle_aggregator_requests_per_peer", 0):
+        arm, rule = label({**settings, "waggle_aggregator_requests_per_peer": 0}, nodes)
+        return arm, f"{rule}+agg{k}"
     if settings.get("waggle_max_requests_per_peer", 1) not in (0, 1):
         arm, rule = label({**settings, "waggle_max_requests_per_peer": 1}, nodes)
         return arm, f"{rule}+rpp{settings['waggle_max_requests_per_peer']}"
