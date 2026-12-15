@@ -505,11 +505,21 @@ class SubnetProofCampaignTest(unittest.TestCase):
         self.assertEqual(boosted["waggle_aggregator_requests_per_peer"], 16)
         self.assertTrue(boosted["woof_proof_timeline"])
         self.assertEqual(COLLECT["label"](boosted)[1], COLLECT["label"](plain)[1] + "+agg16")
+        # The per-peer limit for listed classes only.
+        case, sup = settings_for(["--waggle-max-requests-per-peer", "16",
+                                  "--waggle-max-requests-per-peer-classes", "supernode"])
+        nodes = {n["node_id"]: n for n in case[1]}
+        self.assertEqual(sup["waggle_max_requests_per_peer_hosts"],
+                         [i for i, n in nodes.items() if n["class"] == "supernode"])
+        self.assertNotIn("waggle_max_requests_per_peer_hosts", four)
+        self.assertEqual(COLLECT["label"](sup, nodes)[1], COLLECT["label"](plain, nodes)[1] + "+rpp16:supernode")
+        self.assertEqual(COLLECT["label"](four, nodes)[1], COLLECT["label"](plain, nodes)[1] + "+rpp4")
         # Classes without a cap, and the series without the wire stats, are refused.
         for argv in (["out", "--pq2-network", "--waggle-request-cap-classes", "small"],
                      ["out", "--waggle-outstanding-series"],
                      ["out", "--waggle-max-requests-per-peer", "0"],
                      ["out", "--waggle-aggregator-requests-per-peer", "-1"],
+                     ["out", "--pq2-network", "--waggle-max-requests-per-peer-classes", "supernode"],
                      ["out", "--modes", "waggle", "--chunks", "64", "--waggle-ec-data-chunks", "64"],
                      ["out", "--chunks", "128", "--waggle-ec-data-chunks", "64"]):
             with unittest.mock.patch("sys.argv", ["subnet-proof-campaign.py"] + argv), \

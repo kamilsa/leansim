@@ -393,6 +393,8 @@ def generate(path, mode, case, args):
         settings["waggle_outstanding_series"] = True
     if mode == "waggle" and getattr(args, "waggle_max_requests_per_peer", 1) != 1:
         settings["waggle_max_requests_per_peer"] = args.waggle_max_requests_per_peer
+    if mode == "waggle" and (classes := getattr(args, "waggle_max_requests_per_peer_classes", None)):
+        settings["waggle_max_requests_per_peer_hosts"] = [n["node_id"] for n in nodes if n.get("class") in classes]
     if mode == "waggle" and getattr(args, "waggle_ec_data_chunks", 0):
         settings["waggle_ec_data_chunks"] = args.waggle_ec_data_chunks
     if mode == "waggle" and getattr(args, "waggle_aggregator_requests_per_peer", 0):
@@ -706,6 +708,9 @@ def build_parser():
     parser.add_argument("--waggle-max-requests-per-peer", type=int, default=1,
                         help="WOOF: chunks of a proof requested from one peer at a time "
                              "(EIP-8529 MAX_REQUESTS_PER_PEER, default 1)")
+    parser.add_argument("--waggle-max-requests-per-peer-classes", nargs="+", choices=sorted(PQ2_CLASSES),
+                        help="--pq2-network: --waggle-max-requests-per-peer applies to hosts of these classes "
+                             "only; the others request one chunk per peer per proof")
     parser.add_argument("--waggle-aggregator-requests-per-peer", type=int, default=0,
                         help="WOOF: chunks of a proof an aggregator requests from one peer at a time, for the "
                              "proofs of a slot in which it aggregates, until its own release (0: no such rule)")
@@ -786,6 +791,8 @@ def main():
         parser.error("--waggle-request-cap-classes needs --pq2-network and a request cap")
     if args.waggle_max_requests_per_peer < 1:
         parser.error("--waggle-max-requests-per-peer must be at least 1")
+    if args.waggle_max_requests_per_peer_classes and not (args.pq2_network and args.waggle_max_requests_per_peer > 1):
+        parser.error("--waggle-max-requests-per-peer-classes needs --pq2-network and --waggle-max-requests-per-peer above 1")
     if args.waggle_aggregator_requests_per_peer < 0:
         parser.error("--waggle-aggregator-requests-per-peer must not be negative")
     if args.waggle_ec_data_chunks and not (0 < args.waggle_ec_data_chunks < args.chunks

@@ -149,6 +149,10 @@ pub struct Settings {
     /// `MAX_REQUESTS_PER_PEER`); 0 or absent: 1.
     #[serde(default)]
     waggle_max_requests_per_peer: usize,
+    /// WOOF only: the hosts `waggle_max_requests_per_peer` applies to; the others request
+    /// one chunk per peer per proof. Empty: every host.
+    #[serde(default)]
+    waggle_max_requests_per_peer_hosts: Vec<u32>,
     /// WOOF only: erasure coding, the `chunks` chunks of a proof are Reed-Solomon shards
     /// of which any this many rebuild it (0 or absent: no coding, every chunk needed).
     #[serde(default)]
@@ -192,6 +196,17 @@ impl Settings {
         RequestCaps {
             total: cap(self.waggle_max_outstanding),
             per_peer: cap(self.waggle_max_outstanding_per_peer),
+        }
+    }
+
+    /// `node_id`'s chunks of a proof requested from one peer at a time.
+    fn max_requests_per_peer(&self, node_id: u32) -> usize {
+        let listed = self.waggle_max_requests_per_peer_hosts.is_empty()
+            || self.waggle_max_requests_per_peer_hosts.contains(&node_id);
+        if listed {
+            self.waggle_max_requests_per_peer.max(1)
+        } else {
+            1
         }
     }
 
@@ -816,7 +831,7 @@ async fn run_async(cfg: &NodeConfig, settings: &Settings) -> Result<()> {
             .with_withholding(settings.withholders.contains(&cfg.node_id))
             .with_request_caps(settings.request_caps(cfg.node_id))
             .with_outstanding_series(settings.waggle_outstanding_series)
-            .with_max_requests_per_peer(settings.waggle_max_requests_per_peer.max(1))
+            .with_max_requests_per_peer(settings.max_requests_per_peer(cfg.node_id))
             .with_aggregator_windows(
                 settings.waggle_aggregator_requests_per_peer,
                 settings
@@ -1091,6 +1106,7 @@ mod tests {
                 waggle_request_cap_hosts: Vec::new(),
                 waggle_outstanding_series: false,
                 waggle_max_requests_per_peer: 0,
+                waggle_max_requests_per_peer_hosts: Vec::new(),
                 waggle_ec_data_chunks: 0,
                 waggle_aggregator_requests_per_peer: 0,
                 woof_proof_timeline: false,
@@ -1205,6 +1221,24 @@ mod tests {
         assert_eq!(old.request_caps(7), RequestCaps::default());
         assert!(!old.waggle_outstanding_series);
         assert_eq!(old.waggle_max_requests_per_peer, 0);
+        assert_eq!(old.max_requests_per_peer(7), 1);
+        // The per-peer limit applies to the listed hosts only, or to every host when none is.
+        let limited = |extra: serde_json::Value| {
+            let mut value = serde_json::json!({
+                "mode": "waggle", "release_ms": 10200, "stagger_ms": 0, "commitment_lead_ms": 500,
+                "chunks": 64, "producers": [key(0, 7)], "waggle_max_requests_per_peer": 16});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Settings>(value).unwrap()
+        };
+        let everyone = limited(serde_json::json!({}));
+        assert_eq!(everyone.max_requests_per_peer(3), 16);
+        assert_eq!(everyone.max_requests_per_peer(7), 16);
+        let listed = limited(serde_json::json!({"waggle_max_requests_per_peer_hosts": [3]}));
+        assert_eq!(listed.max_requests_per_peer(3), 16);
+        assert_eq!(listed.max_requests_per_peer(7), 1);
         assert_eq!(old.waggle_aggregator_requests_per_peer, 0);
         assert!(old.aggregator_windows(7).is_empty() && !old.woof_proof_timeline);
         // An aggregator's window per round ends at its own last release of that round;

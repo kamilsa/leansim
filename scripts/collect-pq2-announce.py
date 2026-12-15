@@ -104,8 +104,13 @@ def label(settings, nodes=None):
         arm, rule = label({**settings, "waggle_aggregator_requests_per_peer": 0}, nodes)
         return arm, f"{rule}+agg{k}"
     if settings.get("waggle_max_requests_per_peer", 1) not in (0, 1):
-        arm, rule = label({**settings, "waggle_max_requests_per_peer": 1}, nodes)
-        return arm, f"{rule}+rpp{settings['waggle_max_requests_per_peer']}"
+        arm, rule = label({**settings, "waggle_max_requests_per_peer": 1,
+                           "waggle_max_requests_per_peer_hosts": []}, nodes)
+        k = settings["waggle_max_requests_per_peer"]
+        if listed := settings.get("waggle_max_requests_per_peer_hosts"):
+            classes = sorted({nodes[h]["class"] for h in listed}) if nodes else ["listed"]
+            return arm, f"{rule}+rpp{k}:{','.join(classes)}"
+        return arm, f"{rule}+rpp{k}"
     if settings.get("waggle_oldest_first"):
         arm, rule = label({**settings, "waggle_oldest_first": False}, nodes)
         return arm, f"{rule}+oldest"
